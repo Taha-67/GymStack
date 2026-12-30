@@ -1,17 +1,26 @@
 # Install GymStack
 
-GymStack 2.0.0 is available for Windows x64, macOS Apple Silicon and Intel, and Linux x64 and ARM64. The launcher includes Java 21. A fresh app opens in **Demo** with fictional records. Use **Workspace → Switch to live workspace** to work with encrypted operational records. A returning installation opens its last selected workspace.
+GymStack 2.0.0 is available for Windows x64, macOS Apple Silicon and Intel, and Linux x64 and ARM64. The launcher includes Java 21. A fresh app opens in **Demo** with fictional records. Use **Workspace → Switch to live workspace** to work with encrypted operational records. A returning installation selects its last workspace. Live requires staff sign-in.
 
 Published downloads are available on [GymStack v2.0.0](https://github.com/Taha-67/GymStack/releases/tag/v2.0.0) (previous release: [v1.7.0](https://github.com/Taha-67/GymStack/releases/tag/v1.7.0)). Verify every download against its matching `.sha256` file before launch.
 
 ## Set up a Live workspace
 
-1. Switch to Live and follow the unlock setup. Save the Recovery Key somewhere controlled by the owner and separate from the machine. On platforms using a Workspace Passphrase, keep the passphrase and Recovery Key in separate secure places.
-2. Create the Owner account before granting staff access. Give each staff member their own account with the role they need.
+These onboarding and recovery controls describe the current source checkout. The package links in this guide refer to the published v2.0.0 release.
+
+1. Switch to Live and follow the storage setup or unlock prompt. Save the **database Recovery Key** offline. Where required, set and retain a workspace passphrase as well.
+2. Select **Set up Owner** and create the first Owner account. Save the separate **Owner password recovery code** when displayed. Give each staff member their own Front desk or Trainer account. Existing staff use **Staff sign-in** after storage unlock.
 3. Review **Settings** for business details, currency, locale, dates, time zone, and receipt details before creating financial records.
 4. Use **Workspace → Import CSV…** to preview column mappings and duplicates. Review any rows with errors before applying the batch.
 5. Create a backup, export a copy with its sidecars, and verify restoration on a separate test workspace. Treat CSV and receipts as readable files containing customer data.
 6. Choose **Workspace → Appearance → Obsidian** or **Sage** for the current desktop installation.
+
+### Recover access or restore a backup
+
+- For a forgotten Owner password, unlock Live storage, then select **Staff sign-in → Recover Owner password**. Use the saved Owner password recovery code and save the replacement. A signed-in Owner can issue or replace a code from **Operations → Account → Owner recovery code…** after confirming their password.
+- For a storage unlock problem, use the **database Recovery Key** with its matching key envelope. The Owner password recovery code only resets the staff password.
+- To restore into a readable Live workspace, sign in as its Owner and use **Workspace → Backups & restore…**. This preserves the destination staff accounts and current credentials.
+- If Live cannot open, choose **Recover a Live copy…**. Keep the backup and its checksum and key sidecar together when available. For an enrolled backup, provide its Owner credentials as well as the backup unlock credential if prompted. Create the encrypted copy in a separate location and retain its new database Recovery Key.
 
 ## Upgrade an existing workspace
 

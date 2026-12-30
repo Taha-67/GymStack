@@ -265,7 +265,7 @@ The diagrams illustrate application behavior with fictional examples. [Browse th
 - Unlock Live storage first. A new Live workspace requires first-time **Owner** setup. Verified older workspaces without staff accounts retain their records during enrollment. The **Owner** manages accounts, reports, backups, and encryption settings. **Front desk** opens attendance, renewals, and trainer schedules. **Trainer** sees the linked schedule.
 - Live sessions lock after **30 minutes of inactivity** and expire after **12 hours**. The workspace can also be locked manually.
 - The **Owner password recovery code** is displayed once and rotates after a successful password reset. An existing Owner can generate a code from the account menu after confirming their password. The **database Recovery Key** unlocks encrypted storage. Save both separately. Live SQLite storage uses ChaCha20-Poly1305 and a key protected by Windows DPAPI or a workspace passphrase.
-- Browser Demo roles are simulated in the browser with fictional accounts. Use the native application for encrypted Live records. [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+- Browser Demo roles are simulated in the browser with fictional accounts. Use **Quick explore** or choose one of the fictional sample accounts shown on the Demo entry screen. Use the native application for encrypted Live records. [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
 
 <h2 id="install-and-setup">
 <picture>
