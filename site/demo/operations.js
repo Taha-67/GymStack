@@ -2,11 +2,17 @@ import { table, badge, actionColumn } from './tables.js';
 import { icon } from './glyphs.js';
 import { dateText, expiry, money, offset, serializeCsv, status, today } from './workspace.js';
 
-const roles = {OWNER:'Owner', FRONT_DESK:'Front desk', TRAINER:'Trainer'};
+export const roles = {OWNER:'Owner', FRONT_DESK:'Front desk', TRAINER:'Trainer', EXPLORER:'Quick explore'};
+export const sampleAccounts = [
+  { username:'demo.owner', password:'sample-owner-only', role:'OWNER', scope:'All workflows, staff and audit' },
+  { username:'demo.desk', password:'sample-desk-only', role:'FRONT_DESK', scope:'Members, memberships and daily operations' },
+  { username:'demo.trainer', password:'sample-trainer-only', role:'TRAINER', scope:'Assigned trainer schedule' }
+];
 const sections = {
   OWNER:['Attendance','Attendance history','Trainer schedules','Renewals','Staff','Audit history'],
   FRONT_DESK:['Attendance','Attendance history','Trainer schedules','Renewals'],
-  TRAINER:['Trainer schedules']
+  TRAINER:['Trainer schedules'],
+  EXPLORER:['Attendance','Attendance history','Trainer schedules','Renewals']
 };
 const passIterations = 600000;
 
@@ -100,13 +106,47 @@ async function passwordHash(password, salt) {
 }
 
 export function createOperations({getState, update, esc, download, refresh}) {
+  const sessionKey = 'gymstack-demo-session';
+  const visitor = {id:'quick-explore', username:'visitor', name:'Demo visitor', role:'EXPLORER'};
   let body, staffId, view, from, through, visitSelection;
   let visitToken = 0;
+  let sessionVersion = 0;
+  try { staffId = sessionStorage.getItem(sessionKey); } catch { /* Use a tab-memory session. */ }
   const state = () => getState();
   const records = () => state().operations;
   const zone = () => state().settings.timezone;
   const day = () => today(zone());
-  const account = () => records()?.staff.find(staff => staff.id === staffId && staff.enabled);
+  const account = () => staffId === visitor.id ? visitor
+    : records()?.staff.find(staff => staff.id === staffId && staff.enabled && Object.hasOwn(sections, staff.role));
+  function setSession(id) {
+    staffId = id;
+    sessionVersion++;
+    visitToken++;
+    view = undefined;
+    try {
+      if (id) sessionStorage.setItem(sessionKey, id);
+      else sessionStorage.removeItem(sessionKey);
+    } catch { /* Use a tab-memory session. */ }
+  }
+  async function signIn(username, password, generation) {
+    initialize();
+    const login = username.trim().toLowerCase();
+    const staff = records().staff.find(entry => entry.username === login && entry.enabled);
+    const sample = sampleAccounts.find(entry => entry.username === login);
+    const verified = sample
+      ? staff?.id === sample.username && staff.role === sample.role && password === sample.password
+      : staff?.hash && password.length >= 12 && password.length <= 256
+        && (await passwordHash(password, staff.salt)).every((byte, index) => byte === staff.hash[index]);
+    if (generation !== sessionVersion) return false;
+    if (!verified || !records().staff.some(entry => entry.id === staff.id && entry.enabled)) {
+      throw Error('The sample username or password is incorrect, or the account is disabled.');
+    }
+    setSession(staff.id);
+    return true;
+  }
+  function initialize() {
+    if (!records()) update(draft => { draft.operations = seed(draft); });
+  }
   const actorName = staff => staff.name + ' (' + staff.username + ')';
   const button = (label,action,id='',className='') => '<button type="button" class="' + className +
     '" data-operation="' + action + '" data-operation-id="' + esc(id) + '">' + esc(label) + '</button>';
@@ -115,7 +155,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
     (placeholder ? ' required><option value="" disabled selected>' + placeholder + '</option>' : '>') +
     options.map(([id,label]) => '<option value="' + esc(id) + '">' + esc(label) + '</option>').join('') + '</select></div>';
   const input = (title,name,type,value='') => '<label>' + title + '<input required name="' + name + '" type="' + type + '" value="' + esc(value) + '"></label>';
-  const submitIcons = {range:'CHECK','sign-in':'CHECK','check-in':'CHECK',schedule:'PLUS','add-staff':'PLUS',renew:'RENEW'};
+  const submitIcons = {range:'CHECK','check-in':'CHECK',schedule:'PLUS','add-staff':'PLUS',renew:'RENEW'};
   const form = (fields,action,label) => '<form class="ops-form tools" data-ops-form="' + action + '">' + fields +
     '<button type="submit" class="' + (action === 'range' ? 'secondary' : 'primary') + '">' +
     icon(submitIcons[action]) + label + '</button></form>';
@@ -158,16 +198,15 @@ export function createOperations({getState, update, esc, download, refresh}) {
     root.addEventListener('keydown', onKeyDown);
     root.addEventListener('click', onClick);
     root.addEventListener('submit', onSubmit);
-    if (!records()) {
-      try { update(draft => { draft.operations = seed(draft); }); }
-      catch { root.innerHTML = '<p role="alert">Browser storage is unavailable. Allow local storage and try again.</p>'; return; }
-    }
-    render();
+    initialize();
+    const staff = account();
+    if (!staff) return;
+    if (!sections[staff.role].includes(view)) setView(sections[staff.role][0]);
+    else render();
   }
   function leave() {
     if (!body) return;
     body = undefined;
-    staffId = undefined;
     visitToken++;
   }
   function rangeControls() {
@@ -203,7 +242,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
       case 'Attendance history': {
         const visits = history();
         return rangeControls() + '<div class="tools"><span>' + visits.filter(v => v.checkedOut !== null).length +
-          ' completed</span>' + button('Export CSV','attendance-csv') + '</div>' + visitRows(visits,false);
+          ' completed</span>' + (staff.role === 'OWNER' || staff.role === 'EXPLORER' ? button('Export CSV','attendance-csv') : '') + '</div>' + visitRows(visits,false);
       }
       case 'Trainer schedules': {
         const [start,end] = range();
@@ -235,7 +274,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
           ]));
       }
       case 'Staff':
-        return form(input('Username','username','text') + input('Display name','name','text') +
+        return '<p class="muted">Use fictional names and sample passwords. These accounts exist only in this browser Demo.</p>' + form(input('Username','username','text') + input('Display name','name','text') +
           input('Password','password','password') + select('Role','role',[['FRONT_DESK','Front desk'],['TRAINER','Trainer']]) +
           select('Linked trainer','trainer',[['','None'],...state().trainers.map(t => [t.id,t.name])]),
           'add-staff','Add staff account') +
@@ -257,18 +296,11 @@ export function createOperations({getState, update, esc, download, refresh}) {
     if (!body) return;
     const active = body.contains(document.activeElement) ? document.activeElement : null;
     const staff = account();
-    if (!staff) {
-      body.innerHTML = '<p>Choose a sample role to see its permitted operations.</p>' +
-        '<p class="muted">Browser demo simulation: sample credentials stay unencrypted in browser localStorage for evaluation only. Native desktop Live builds encrypt records on disk (ChaCha20-Poly1305 + DPAPI/passphrase) and enforce PBKDF2-HMAC-SHA256 staff roles.</p><div class="tools">' +
-        records().staff.filter(entry => entry.id.startsWith('demo.') && entry.enabled)
-          .map(entry => button('Continue as ' + roles[entry.role],'demo-role',entry.id)).join('') +
-        '</div>' + form(input('Username','username','text') + input('Password','password','password'),'sign-in','Sign in') + notice;
-    } else {
-      body.innerHTML = '<div class="ops-heading"><span>' + esc(staff.name + ' · ' + roles[staff.role]) +
-        '</span>' + button('Sign out','sign-out') + '</div><div class="segments" aria-label="Operations views">' +
-        sections[staff.role].map(tab => button(tab,'view',tab,view === tab ? 'selected' : '')).join('') +
-        '</div>' + notice + panel(staff);
-    }
+    if (!staff) return;
+    body.innerHTML = '<div class="ops-heading"><span>' + esc(staff.name + ' · ' + roles[staff.role]) +
+      '</span></div><div class="segments" aria-label="Operations views">' +
+      sections[staff.role].map(tab => button(tab,'view',tab,view === tab ? 'selected' : '')).join('') +
+      '</div>' + notice + panel(staff);
     if (active) {
       const equivalent = [...body.querySelectorAll('button')].find(candidate =>
         candidate.dataset.operation === active.dataset.operation && candidate.textContent === active.textContent);
@@ -282,15 +314,9 @@ export function createOperations({getState, update, esc, download, refresh}) {
     label.textContent = error instanceof DOMException ? 'Browser storage is unavailable. Allow local storage and try again.' : error.message;
   }
   const click = {
-    'demo-role': id => {
-      if (!records().staff.some(entry => entry.id === id && id.startsWith('demo.') && entry.enabled)) throw Error('Sample role unavailable.');
-      staffId = id;
-      setView(sections[account().role][0]);
-    },
-    'sign-out': () => { visitToken++; staffId = undefined; render(); },
     view: tab => { if (!sections[account()?.role]?.includes(tab)) throw Error('You do not have permission for this operation.'); setView(tab); },
     'check-out': id => {
-      const staff = can('OWNER','FRONT_DESK');
+      const staff = can('OWNER','FRONT_DESK','EXPLORER');
       update(draft => {
         const visit = draft.operations.visits.find(entry => entry.id === id && entry.checkedOut === null);
         if (!visit) throw Error('This visit is already closed or unavailable.');
@@ -301,7 +327,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
       render();
     },
     'attendance-csv': () => {
-      can('OWNER','FRONT_DESK');
+      can('OWNER','EXPLORER');
       download('gymstack-attendance.csv','text/csv;charset=utf-8',serializeCsv(
         ['Member','Check-in','Check-out','Status'],history().map(v =>
           [v.member,stamp(v.checkedIn),stamp(v.checkedOut),v.checkedOut === null ? 'Checked in' : 'Completed'])));
@@ -317,7 +343,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
       render();
     },
     'remove-slot': id => {
-      const staff = can('OWNER','FRONT_DESK');
+      const staff = can('OWNER','FRONT_DESK','EXPLORER');
       update(draft => {
         const slot = draft.operations.slots.find(entry => entry.id === id);
         if (!slot) throw Error('The schedule entry is unavailable.');
@@ -329,23 +355,14 @@ export function createOperations({getState, update, esc, download, refresh}) {
   };
   const submit = {
     range: data => {
+      can('OWNER','FRONT_DESK','TRAINER','EXPLORER');
       if (data.from > data.through) throw Error('Choose a valid date range.');
       from = data.from;
       through = data.through;
       render();
     },
-    'sign-in': async (data, token) => {
-      const staff = records().staff.find(entry => entry.username === data.username.trim().toLowerCase() && entry.enabled && entry.hash);
-      const hash = await passwordHash(data.password,staff?.salt ?? Array(16).fill(0));
-      if (token !== visitToken) return;
-      if (!staff || hash.reduce((difference,value,index) => difference | (value ^ staff.hash[index]),0)) {
-        throw Error('Incorrect username or password.');
-      }
-      staffId = staff.id;
-      setView(sections[staff.role][0]);
-    },
     'check-in': data => {
-      const staff = can('OWNER','FRONT_DESK');
+      const staff = can('OWNER','FRONT_DESK','EXPLORER');
       const member = state().members.find(entry => entry.id === data.member);
       if (!member) throw Error('Choose a member.');
       update(draft => {
@@ -358,7 +375,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
       render();
     },
     schedule: data => {
-      const staff = can('OWNER','FRONT_DESK');
+      const staff = can('OWNER','FRONT_DESK','EXPLORER');
       const trainer = state().trainers.find(entry => entry.id === data.trainer);
       if (!trainer) throw Error('Choose a trainer.');
       const starts = localInstant(data.date,data.start,zone());
@@ -394,7 +411,7 @@ export function createOperations({getState, update, esc, download, refresh}) {
       render();
     },
     renew: data => {
-      const staff = can('OWNER','FRONT_DESK');
+      const staff = can('OWNER','FRONT_DESK','EXPLORER');
       const prior = eligible().find(term => term.id === data.term);
       const plan = state().plans.find(entry => entry.id === data.plan && entry.offered);
       if (!prior || !plan) throw Error('Choose an eligible renewal and an offered plan.');
@@ -451,5 +468,10 @@ export function createOperations({getState, update, esc, download, refresh}) {
       if (event.target.elements.password) event.target.elements.password.value = '';
     }
   }
-  return { mount, leave };
+  return {
+    mount, leave, account, signIn,
+    explore: () => { initialize(); setSession(visitor.id); },
+    signOut: () => setSession(undefined),
+    version: () => sessionVersion
+  };
 }

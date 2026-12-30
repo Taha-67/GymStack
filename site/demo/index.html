@@ -17,12 +17,17 @@
   <search><label class="sr-only" for="search">Search records</label><input id="search" type="search" placeholder="Find a member, trainer, plan or payment…"><kbd>Ctrl + K</kbd></search>
   <button id="renewal-alert" type="button" data-action="filter-subscriptions" data-id="Expiring" hidden></button>
   <details class="toolbar-menu">
-    <summary><span class="demo-badge">DEMO</span> Workspace</summary>
+    <summary><span class="demo-badge">DEMO</span> <span id="demo-mode">Workspace</span></summary>
     <div id="workspace-actions">
       <p id="legacy-demo" class="muted" hidden>Earlier Demo records are preserved. Reset Demo loads the complete sample workspace.</p>
-      <button type="button" data-action="import-csv">Import CSV</button>
-      <div id="exports"></div>
-      <button id="reset" type="button">Reset Demo</button>
+      <p id="demo-identity"></p>
+      <button id="switch-account" type="button">Switch Demo account</button>
+      <button id="sign-out" type="button">Sign out</button>
+      <div id="workspace-admin">
+        <button type="button" data-action="import-csv">Import CSV</button>
+        <div id="exports"></div>
+        <button id="reset" type="button">Reset Demo</button>
+      </div>
     </div>
   </details>
   <button id="export-workspace" type="button"></button>
@@ -31,7 +36,7 @@
   <aside><nav id="navigation" aria-label="Workspace"></nav><button id="settings" type="button" aria-label="Settings">Settings</button></aside>
   <main id="screen" tabindex="-1" aria-label="Demo workspace"></main>
 </div>
-<footer class="demo-foot"><span>Browser demo · Use sample data. Records stay in this browser without desktop Live encryption.</span><a href="../#download">Get the desktop application ↗</a></footer>
+<footer class="demo-foot"><span>Browser Demo · Fictional records only. Roles are simulated in this browser. Desktop Live uses separate authentication and encrypted local storage.</span><a href="../#download">Get the desktop application ↗</a></footer>
 <p class="sr-only" id="announcement" role="status"></p>
 <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-inner"><header><h2 id="dialog-title"></h2><button id="close" type="button" aria-label="Close dialog">×</button></header><div id="dialog-body"></div></div></dialog>
 </body>

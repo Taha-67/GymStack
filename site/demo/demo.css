@@ -536,3 +536,40 @@ select {
 #operations-content :is(.ops-form button,#ops-check-out) .glyph { width:15px; height:15px }
 
 .directory .table-wrap { scrollbar-gutter:stable }
+
+/* Browser-only entry and account controls use the existing Demo palette. */
+.toolbar [hidden], .demo-shell [hidden], #workspace-actions [hidden] { display:none!important }
+.demo-shell.entry-shell { display:block }
+.demo-shell.entry-shell + .demo-foot { margin-inline-start:0 }
+#screen[data-view=Entry] { padding:clamp(1rem,5vw,3.75rem) clamp(1rem,4vw,2rem) }
+.demo-entry { max-width:60rem;margin:auto }
+.demo-entry > header { max-width:42rem;margin-bottom:1.35rem }
+.demo-entry h1 { margin:.25rem 0 .6rem;font-size:clamp(1.85rem,5vw,2.65rem);line-height:1.12 }
+.entry-kicker { color:var(--sage);margin:0;font-weight:650 }
+.demo-entry p { color:var(--muted);margin:.4rem 0;line-height:1.55 }
+.entry-options { display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:1rem;align-items:start }
+.entry-options > .panel { margin:0;padding:clamp(1rem,3vw,1.5rem) }
+.entry-options h2 { font-size:1.15rem }
+.entry-sign-in form { display:grid;gap:.8rem;margin-top:1rem;justify-items:start }
+.entry-sign-in form .fields { width:100%;gap:.85rem;padding:0 }
+.entry-sign-in input { width:100% }
+.entry-sign-in .primary { color:#172018;background:var(--sage);font-weight:650 }
+.entry-sign-in .primary:focus-visible { outline-offset:3px }
+#login-error { color:#ffd0ca;background:#442723;border:1px solid #77433a;border-radius:.4rem;padding:.55rem .7rem }
+.sample-accounts { margin-top:1.2rem;padding-top:1rem;border-top:1px solid var(--line) }
+.sample-accounts h3 { margin:0 }
+.sample-account { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.65rem;padding:.65rem 0;border-bottom:1px solid var(--line) }
+.sample-account:last-child { border-bottom:0;padding-bottom:0 }
+.sample-account p { font-size:.79rem;margin:.12rem 0 .22rem }
+.sample-account code { display:inline-block;font-size:.76rem;color:var(--sage);overflow-wrap:anywhere;max-width:100% }
+.entry-quick button { display:inline-flex;align-items:center;gap:.45rem;margin-top:.75rem }
+#demo-identity { white-space:normal;margin:.2rem .45rem;color:var(--sage);font-weight:650 }
+#workspace-admin { display:grid;gap:4px }
+.access-notice { padding:.7rem .9rem;background:var(--panel);border:1px solid var(--line);border-radius:.5rem }
+@media(max-width:750px) {
+  .entry-options { grid-template-columns:1fr }
+  .entry-quick { grid-row:1 }
+}
+@media(max-width:380px) {
+  .sample-account { grid-template-columns:1fr;justify-items:start }
+}

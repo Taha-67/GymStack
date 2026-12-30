@@ -1,17 +1,30 @@
 import { test, expect } from '@playwright/test';
+import { AxeBuilder } from '@axe-core/playwright';
 
 const date = new Date('2026-12-13T06:30:00Z');
+const exactButton = (page, name) => page.getByRole('button', { name, exact:true });
+
+async function accountAction(page, action) {
+  await page.locator('.toolbar-menu summary').click();
+  await exactButton(page, action).click();
+}
+
+async function sampleSignIn(page, role) {
+  await exactButton(page, 'Use ' + role).click();
+  await expect(exactButton(page, 'Sign in')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('navigation', { name:'Workspace' })).toBeVisible();
+}
 
 test('operations mirror attendance, schedules, staff and renewals in a separate Demo workspace', async ({ page }) => {
   await page.clock.setFixedTime(date);
-  await page.goto('demo/');
+  await page.goto('demo/#operations');
+  await sampleSignIn(page, 'Owner');
   const nav = name => page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name, exact: true });
-  await nav('Operations').click();
   await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const workspace = page.getByRole('region', { name: 'Operations workspace' });
   const action = name => workspace.getByRole('button', { name, exact: true });
-  await action('Continue as Owner').click();
   await expect(workspace.getByRole('row').filter({ hasText:'Maya Dutta' })).toContainText('Checked in');
   await workspace.getByLabel('Member', { exact:true }).selectOption({label:'Aarav Sen'});
   await action('Check in').click();
@@ -51,22 +64,97 @@ test('operations mirror attendance, schedules, staff and renewals in a separate 
   await workspace.getByLabel('Password').fill('sample account password');
   await action('Add staff account').click();
   await expect(workspace.getByRole('row').filter({hasText:'desk.test'})).toContainText('Enabled');
-  await action('Sign out').click();
-  await workspace.getByLabel('Username').fill('desk.test');
-  await workspace.getByLabel('Password').fill('sample account password');
-  await action('Sign in').click();
+  await page.locator('.toolbar-menu summary').click();
+  await exactButton(page, 'Reset Demo').click();
+  const backupDownload = page.waitForEvent('download');
+  await exactButton(page.getByRole('dialog'), 'Download current records').click();
+  const stream = await (await backupDownload).createReadStream();
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const exportedStaff = JSON.parse(Buffer.concat(chunks).toString()).operations.staff;
+  expect(exportedStaff.find(account => account.username === 'desk.test')).not.toHaveProperty('hash');
+  expect(exportedStaff.find(account => account.username === 'desk.test')).not.toHaveProperty('salt');
+  await exactButton(page.getByRole('dialog'), 'Cancel').click();
+  await accountAction(page, 'Switch Demo account');
+  await page.getByLabel('Sample username').fill('desk.test');
+  await page.getByLabel('Sample password').fill('sample account password');
+  await page.getByRole('button', { name:'Sign in', exact:true }).click();
   await expect(workspace.getByText('Synthetic desk account · Front desk')).toBeVisible();
   await expect(action('Staff')).toHaveCount(0);
   await expect(action('Audit history')).toHaveCount(0);
-  await action('Sign out').click();
-  await action('Continue as Trainer').click();
+  await accountAction(page, 'Switch Demo account');
+  await sampleSignIn(page, 'Trainer');
   await expect(action('Attendance')).toHaveCount(0);
   await expect(action('Add schedule')).toHaveCount(0);
   await expect(workspace.getByRole('row').filter({hasText:'Vikram Rao'})).toHaveCount(2);
   await expect(workspace.getByRole('row').filter({hasText:'Naina Mukherjee'})).toHaveCount(0);
-  await nav('Reports').click();
-  await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
-  await nav('Operations').click();
-  await expect(action('Continue as Trainer')).toBeVisible();
-  await expect(action('Sign out')).toHaveCount(0);
+  await expect(nav('Reports')).toHaveCount(0);
+  await page.goto('demo/#reports');
+  await expect(page.getByText(/page is unavailable for this Demo role/)).toBeVisible();
+  await expect(workspace.getByText('Demo trainer · Trainer')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports', exact:true })).toHaveCount(0);
+  await accountAction(page, 'Sign out');
+  await expect(page.getByRole('heading', { name: 'Explore GymStack' })).toBeVisible();
+});
+
+test('browser entry separates fictional sign-in, scoped roles and quick explore at desktop and phone sizes', async ({ page }) => {
+  await page.setViewportSize({ width:1366, height:900 });
+  await page.clock.setFixedTime(date);
+  const evidence = process.env.GYMSTACK_BROWSER_EVIDENCE;
+  const screenshot = async name => {
+    if (evidence) await page.screenshot({ path:evidence + '/' + name, fullPage:true, animations:'disabled' });
+  };
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('demo/#reports');
+  await expect(page.getByRole('heading', { name:'Explore GymStack' })).toBeVisible();
+  await expect(page.getByText('Fictional sample credentials')).toBeVisible();
+  await expect(page.getByText(/permissions are simulated here/)).toBeVisible();
+  await expect(page.getByRole('navigation', { name:'Workspace' })).toBeHidden();
+  await screenshot('01-demo-entry-desktop.png');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByLabel('Sample username').fill('demo.desk');
+  await page.getByLabel('Sample password').fill('incorrect-sample-password');
+  await exactButton(page, 'Sign in').click();
+  await expect(page.getByRole('alert')).toContainText('incorrect');
+  await expect(page.getByLabel('Sample password')).toHaveValue('');
+  await sampleSignIn(page, 'Front desk');
+  await expect(page.getByText(/page is unavailable for this Demo role/)).toBeVisible();
+  await expect(page.locator('#export-workspace')).toBeHidden();
+  await expect(page.locator('#settings')).toBeHidden();
+  await expect(page.locator('#search')).toHaveAttribute('placeholder', 'Find a member…');
+  await page.locator('.toolbar-menu summary').click();
+  await expect(exactButton(page, 'Reset Demo')).toBeHidden();
+  await expect(exactButton(page, 'Import CSV')).toBeHidden();
+  await page.locator('.toolbar-menu summary').click();
+  await expect(page.getByRole('navigation').getByRole('button', { name:'Reports' })).toHaveCount(0);
+  await screenshot('02-front-desk-scope.png');
+  await page.getByRole('navigation').getByRole('button', { name:'Memberships' }).click();
+  await expect(exactButton(page, 'New subscription')).toBeVisible();
+  await page.getByRole('row').filter({ hasText:'Maya Dutta' }).first().click();
+  const actions = page.getByRole('group', { name:'Selected record actions' });
+  await expect(actions.getByRole('button', { name:'Details' })).toBeEnabled();
+  await accountAction(page, 'Sign out');
+  await page.reload();
+  await expect(page.getByRole('heading', { name:'Explore GymStack' })).toBeVisible();
+  await page.setViewportSize({ width:320, height:850 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await screenshot('03-demo-entry-mobile.png');
+  await sampleSignIn(page, 'Trainer');
+  await expect(page.getByText('Your assigned trainer schedule')).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('button')).toHaveCount(1);
+  await expect(exactButton(page, 'Add schedule')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await screenshot('04-trainer-mobile.png');
+  await accountAction(page, 'Sign out');
+  await exactButton(page, 'Quick explore').click();
+  await expect(page.getByRole('heading', { name:'Gym overview' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name:'Gym overview' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.evaluate(() => document.activeElement?.blur());
+  await screenshot('05-quick-explore-mobile.png');
+  await page.getByRole('navigation').getByRole('button', { name:'Operations' }).click();
+  await expect(exactButton(page, 'Staff')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { table, number, badge, actionColumn } from './tables.js';
-import { createOperations } from './operations.js';
+import { createOperations, roles, sampleAccounts } from './operations.js';
 import { icon } from './glyphs.js';
 import {
   CURRENCIES, LOCALES, DATE_STYLES, TIMEZONES, DEFAULT_SETTINGS, DEMO_FIXTURE_VERSION,
@@ -15,7 +15,22 @@ const body = $('#dialog-body');
 const links = ['Dashboard', 'Members', 'Trainers', 'Memberships', 'Payments', 'Plans', 'Reports', 'Operations'];
 const navGlyphs = ['DASHBOARD', 'MEMBERS', 'TRAINERS', 'PLANS', 'PAYMENTS', 'LAYERS', 'CHART', 'SETTINGS'];
 let state = loadWorkspace();
+const routeByHash = new Map(links.map(view => ['#' + view.toLowerCase(), view]));
+let requestedView = routeByHash.get(location.hash);
 let route = { view: 'Dashboard', filter: '' };
+let accessNotice = '';
+const deskViews = new Set(['Operations', 'Members', 'Memberships']);
+const deskActions = new Set(['navigate', 'filter-members', 'filter-subscriptions', 'close', 'new-member',
+  'edit-member', 'member-details', 'allocate', 'new-subscription', 'renew', 'subscription', 'pay',
+  'receipt', 'download-receipt', 'print-receipt']);
+const role = () => operations.account()?.role;
+const manageRecords = () => ['OWNER', 'EXPLORER'].includes(role());
+const maySearch = () => manageRecords() || role() === 'FRONT_DESK';
+const mayView = view => links.includes(view) && (manageRecords()
+  || (role() === 'FRONT_DESK' && deskViews.has(view)) || (role() === 'TRAINER' && view === 'Operations'));
+const mayAct = action => manageRecords() || (role() === 'FRONT_DESK' && deskActions.has(action))
+  || (role() === 'TRAINER' && ['close', 'navigate'].includes(action));
+const defaultView = () => manageRecords() ? 'Dashboard' : 'Operations';
 let back = [], forward = [], period = '6';
 let reportState = { preset: '6', from: '', through: today(state.settings.timezone), tab: 'revenue' };
 
@@ -35,7 +50,7 @@ const shortDate = date => {
   const formatted = dateText(date, state.settings);
   return formatted.split(/[ ,]/).filter(Boolean).slice(0, 2).join(' ');
 };
-const btn = (label, action, id = '', classes = '') => '<button type="button" class="' + classes +
+const btn = (label, action, id = '', classes = '') => (action === 'navigate' && !mayView(id)) || !mayAct(action) ? '' : '<button type="button" class="' + classes +
   '" data-action="' + action + '" data-id="' + esc(id) + '">' + (classes.includes('view-link') ? '' : ['export-report-csv','download-receipt'].includes(action) ? icon('EXPORT') : action === 'print-report' ? icon(label === 'Print' ? 'PLANS' : 'PAYMENTS') : action === 'apply-report' ? icon('CHECK') : ['allocate','trainer-allocate'].includes(action) ? icon('ALLOCATION') : classes.includes('calendar-action') ? icon('PLANS') : ['new-member', 'new-trainer', 'new-subscription', 'new-plan'].includes(action) ? icon('PLUS') : action === 'pick-payment' ? icon('PLUS') : '') + esc(label) + (classes.includes('view-link') ? icon('ARROW') : '') + '</button>';
 const options = (items, value) => items.map(([key, label]) => '<option value="' + esc(key) + '"' +
   (String(key) === String(value) ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
@@ -69,10 +84,15 @@ function downloadFile(filename, mime, content) {
 }
 
 function navigate(view, filter = '') {
+  if (!mayView(view)) {
+    denyAction();
+    return;
+  }
   if (route.view === view && route.filter === filter) return;
   back.push(route);
   forward = [];
   route = { view, filter };
+  updateAddress();
   render();
   screen.focus();
 }
@@ -81,6 +101,8 @@ function travel(from, to) {
   if (!from.length) return;
   to.push(route);
   route = from.pop();
+  if (!mayView(route.view)) route = { view: defaultView(), filter: '' };
+  updateAddress();
   render();
   screen.focus();
 }
@@ -98,10 +120,12 @@ function change(message, view, id, operation) {
 }
 
 function form(title, fields, submit, operation, description = '') {
+  const owner = operations.version();
   show(title, (description ? '<p class="form-description">' + esc(description) + '</p>' : '') + '<form><div class="fields">' + fields + '</div><p role="alert" hidden></p><footer>' +
     btn('Cancel', 'close') + '<button class="primary" type="submit">' + submit + '</button></footer></form>');
   body.querySelector('form').addEventListener('submit', event => {
     event.preventDefault();
+    if (owner !== operations.version() || !operations.account()) return;
     try { operation(new FormData(event.currentTarget)); }
     catch (error) {
       const message = body.querySelector('[role=alert]');
@@ -198,7 +222,7 @@ function trainerLoad(trainer) {
 
 const termName = months => ({1:'Monthly',3:'Quarterly',6:'Half-yearly',12:'Annual'})[months] || months + ' months';
 const chip = label => '<span class="record-chip ' + label.toLowerCase().replaceAll(' ', '-') + '">' + esc(label) + '</span>';
-const sections = view => '<div class="segments" aria-label="Membership views">' +
+const sections = view => !mayView('Plans') ? '' : '<div class="segments" aria-label="Membership views">' +
   [['Memberships','Subscriptions'],['Plans','Plans']].map(([key,label]) => btn(label, 'navigate', key, view === key ? 'selected' : '')).join('') + '</div>';
 const byName = key => (a,b) => a[key].localeCompare(b[key]);
 const directory = (label, filters, columns, list, row, footer = '') =>
@@ -263,7 +287,7 @@ function records() {
             [esc(p.name),termName(p.months),money(p.fee,p.currency || s.currency,s),chip(p.offered ? 'Offered' : 'Retired'),btn('Edit plan','edit-plan',p.id)]);
     }
     case 'Reports': return reportsView();
-    case 'Operations': return hero('Operations', 'Attendance, schedules and staff access', '') +
+    case 'Operations': return hero('Operations', role() === 'TRAINER' ? 'Your assigned trainer schedule' : 'Attendance, schedules and staff access', '') +
       '<section id="operations-content" aria-label="Operations workspace"></section>';
   }
 }
@@ -390,22 +414,155 @@ function reportsView() {
 }
 
 function render() {
-  $('#navigation').innerHTML = links.map((view, index) => '<button data-action="navigate" data-id="' + view + '"' +
+  const account = operations.account();
+  if (account && !mayView(route.view)) route = { view: defaultView(), filter: '' };
+  $('#navigation').innerHTML = links.map((view, index) => !mayView(view) ? '' : '<button data-action="navigate" data-id="' + view + '"' +
     (view === route.view ? ' aria-current="page"' : '') + ' aria-label="' + view + '">' + icon(navGlyphs[index]) + '<span class="rail-label">' + view + '</span></button>').join('');
+  $('.demo-shell').classList.toggle('entry-shell', !account);
+  $('.demo-shell aside').hidden = !account;
+  $('.toolbar-menu').hidden = !account;
+  $('.toolbar .history').hidden = !account || role() === 'TRAINER';
+  $('#rail-toggle').hidden = !account;
+  $('.toolbar search').hidden = !maySearch();
+  updateSearchPrompt();
+  $('#settings').hidden = !manageRecords();
+  $('#workspace-admin').hidden = !manageRecords();
+  $('#export-workspace').hidden = !manageRecords();
+  $('#exports').innerHTML = manageRecords()
+    ? [['members','Members'],['trainers','Trainers'],['subscriptions','Subscriptions'],['payments','Payments'],['plans','Plans']]
+      .map(([id,label]) => btn(label + ' CSV', 'export-csv', id)).join('')
+    : '';
   $('#back').disabled = !back.length;
   $('#forward').disabled = !forward.length;
+  if (!account) {
+    $('#renewal-alert').hidden = true;
+    operations.leave();
+    renderEntry();
+    return;
+  }
+  $('#demo-mode').textContent = roles[account.role];
+  $('#switch-account').textContent = account.role === 'EXPLORER' ? 'Try a sample account' : 'Switch Demo account';
+  $('#sign-out').textContent = account.role === 'EXPLORER' ? 'Exit quick explore' : 'Sign out';
+  $('#demo-identity').textContent = account.role === 'EXPLORER'
+    ? 'Quick explore · Fictional records' : account.name + ' · ' + roles[account.role];
   const renewalAlert = $('#renewal-alert');
   const d = activeToday();
-  renewalAlert.hidden = !state.settings.notifications;
-  const due = state.members.filter(member => currentMemberStatus(state, member.id, d) === 'Expiring').length;
-  renewalAlert.innerHTML = icon('BELL') + (due ? '<span class="alert-count">' + due + '</span>' : '');
-  renewalAlert.setAttribute('aria-label', due + ' due for renewal');
-  $('#legacy-demo').hidden = state.fixtureVersion === DEMO_FIXTURE_VERSION;
+  renewalAlert.hidden = !state.settings.notifications || !mayView('Memberships');
+  if (!renewalAlert.hidden) {
+    const due = state.members.filter(member => currentMemberStatus(state, member.id, d) === 'Expiring').length;
+    renewalAlert.innerHTML = icon('BELL') + (due ? '<span class="alert-count">' + due + '</span>' : '');
+    renewalAlert.setAttribute('aria-label', due + ' due for renewal');
+  }
+  $('#legacy-demo').hidden = !manageRecords() || state.fixtureVersion === DEMO_FIXTURE_VERSION;
   screen.dataset.view = route.view;
   screen.innerHTML = route.view === 'Dashboard' ? dashboard() : records();
+  if (accessNotice) {
+    const note = document.createElement('p');
+    note.className = 'access-notice';
+    note.setAttribute('role', 'status');
+    note.textContent = accessNotice;
+    screen.prepend(note);
+    accessNotice = '';
+  }
   mountDirectory();
   if (route.view === 'Operations') operations.mount($('#operations-content'));
   else operations.leave();
+}
+
+function denyAction() {
+  $('#announcement').textContent = 'This action is unavailable for the current Demo role.';
+}
+
+function updateAddress() {
+  if (location.hash === '#screen') return;
+  const url = new URL(location.href);
+  url.hash = route.view.toLowerCase();
+  history.replaceState(null, '', url);
+}
+
+function openRequestedView() {
+  const view = requestedView;
+  requestedView = undefined;
+  accessNotice = view && !mayView(view)
+    ? 'This page is unavailable for this Demo role. Showing your workspace instead.' : '';
+  route = { view: view && mayView(view) ? view : defaultView(), filter: '' };
+  updateAddress();
+  render();
+}
+
+function renderEntry() {
+  screen.dataset.view = 'Entry';
+  screen.innerHTML = '<section class="demo-entry" aria-labelledby="demo-entry-title">' +
+    '<header><p class="entry-kicker">Browser Demo</p><h1 id="demo-entry-title">Explore GymStack</h1>' +
+    '<p>Use fictional sample records. Sign-in and permissions are simulated here. Desktop Live uses separate authentication and encrypted local storage.</p></header>' +
+    '<div class="entry-options"><section class="panel entry-sign-in" aria-labelledby="sign-in-title">' +
+    '<h2 id="sign-in-title">Sign in with a sample account</h2>' +
+    '<form id="demo-login" autocomplete="off"><div class="fields">' +
+    '<label>Sample username<input name="username" spellcheck="false" autocapitalize="none" required maxlength="48"></label>' +
+    '<label>Sample password<input name="password" type="password" required maxlength="256"></label></div>' +
+    '<p id="login-error" role="alert" hidden></p><button type="submit" class="primary">Sign in</button></form>' +
+    '<div class="sample-accounts"><h3>Fictional sample credentials</h3><p>Use these public values or select a role to fill the form. Keep real credentials out of the Demo.</p>' +
+    sampleAccounts.map(sample => '<div class="sample-account"><div><strong>' + roles[sample.role] +
+      '</strong><p>' + sample.scope + '</p><code>' + sample.username + '</code> <code>' + sample.password +
+      '</code></div><button type="button" data-sample="' + sample.username + '">Use ' + roles[sample.role] + '</button></div>').join('') +
+    '</div></section><section class="panel entry-quick" aria-labelledby="quick-title"><h2 id="quick-title">Quick explore</h2>' +
+    '<p>Open the sample dashboard and try common workflows without signing in. Use the fictional Owner account to try staff management and audit history.</p>' +
+    '<button type="button" id="quick-explore">' + icon('ARROW') + 'Quick explore</button></section></div></section>';
+  const login = $('#demo-login');
+  const error = $('#login-error');
+  const fail = message => { error.textContent = message; error.hidden = false; };
+  for (const sampleButton of screen.querySelectorAll('[data-sample]')) {
+    sampleButton.addEventListener('click', () => {
+      const sample = sampleAccounts.find(entry => entry.username === sampleButton.dataset.sample);
+      login.elements.username.value = sample.username;
+      login.elements.password.value = sample.password;
+      error.hidden = true;
+      login.querySelector('button[type=submit]').focus();
+    });
+  }
+  login.addEventListener('submit', async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const submit = login.querySelector('button[type=submit]');
+    submit.disabled = true;
+    const version = operations.version();
+    const password = login.elements.password.value;
+    login.elements.password.value = '';
+    try {
+      if (await operations.signIn(login.elements.username.value, password, version)) {
+        openRequestedView();
+        screen.focus();
+      }
+    } catch (problem) {
+      if (version === operations.version()) {
+        fail(problem instanceof DOMException ? 'Browser storage is unavailable.' : problem.message);
+        login.elements.password.focus();
+      }
+    } finally { submit.disabled = false; }
+  });
+  $('#quick-explore').addEventListener('click', () => {
+    try {
+      operations.explore();
+      openRequestedView();
+      screen.focus();
+    } catch { fail('Browser storage is unavailable. Allow local storage and try again.'); }
+  });
+}
+
+function switchAccount(keepPage = true) {
+  if (!operations.account()) return;
+  requestedView = keepPage ? route.view : undefined;
+  if (!keepPage) history.replaceState(null, '', location.pathname + location.search);
+  operations.signOut();
+  operations.leave();
+  back = [];
+  forward = [];
+  if (dialog.open) dialog.close();
+  body.replaceChildren();
+  $('#search').value = '';
+  $('.toolbar-menu').open = false;
+  render();
+  $('#demo-login input').focus();
 }
 
 function memberDetails(id) {
@@ -582,7 +739,7 @@ function previewReceipt(record) {
     '<button type="button" class="primary" id="print-receipt-btn">Print / Save PDF</button>' +
     btn('Download text receipt', 'download-receipt', record.id) + '</div>';
   show('Payment receipt', html);
-  $('#print-receipt-btn')?.addEventListener('click', () => window.print());
+  $('#print-receipt-btn')?.addEventListener('click', () => { if (mayAct('print-receipt')) window.print(); });
 }
 
 function openCsvImport() {
@@ -590,12 +747,18 @@ function openCsvImport() {
     '<div class="tools"><input id="csv-file-input" type="file" accept=".csv,text/csv"></div>' +
     '<div id="csv-preview-area"><p class="muted">Choose a CSV file to preview rows.</p></div>' +
     '<footer class="tools"><button type="button" data-action="close">Cancel</button><button type="button" class="primary" id="csv-commit-btn" disabled>Import valid rows</button></footer>');
+  const version = operations.version();
+  const previewArea = $('#csv-preview-area');
+  const commit = $('#csv-commit-btn');
+  const current = () => operations.version() === version && manageRecords() && dialog.open && body.contains(previewArea);
   let readyRows = [];
   $('#csv-file-input').addEventListener('change', async e => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = parseCsv(await file.text());
+      const csv = await file.text();
+      if (!current()) return;
+      const parsed = parseCsv(csv);
       const findCol = aliases => parsed.headers.findIndex(h => aliases.some(a => h.toLowerCase().includes(a)));
       const mapping = {
         name: Math.max(0, findCol(['name', 'member'])),
@@ -607,15 +770,15 @@ function openCsvImport() {
       readyRows = evalRows.filter(r => r.status === 'Ready').map(r => r.record);
       const dupCount = evalRows.filter(r => r.status === 'Duplicate').length;
       const errCount = evalRows.filter(r => r.status === 'Error').length;
-      $('#csv-preview-area').innerHTML = '<p><strong>' + readyRows.length + ' ready</strong> · ' + dupCount + ' duplicates skipped · ' + errCount + ' errors</p>' +
+      previewArea.innerHTML = '<p><strong>' + readyRows.length + ' ready</strong> · ' + dupCount + ' duplicates skipped · ' + errCount + ' errors</p>' +
         table([number('Row'), badge('Status'), 'Summary', 'Details'], evalRows.slice(0, 12).map(r => [String(r.row), esc(r.status), esc(r.summary), esc(r.message)]));
-      $('#csv-commit-btn').disabled = readyRows.length === 0 || errCount > 0;
+      commit.disabled = readyRows.length === 0 || errCount > 0;
     } catch (err) {
-      $('#csv-preview-area').innerHTML = '<p role="alert">' + esc(err.message) + '</p>';
+      if (current()) previewArea.innerHTML = '<p role="alert">' + esc(err.message) + '</p>';
     }
   });
-  $('#csv-commit-btn').addEventListener('click', () => {
-    if (!readyRows.length) return;
+  commit.addEventListener('click', () => {
+    if (!current() || !readyRows.length) return;
     change('CSV import · ' + readyRows.length + ' members', 'Members', readyRows[0].id, draft => {
       draft.members.push(...readyRows);
     });
@@ -691,8 +854,12 @@ function subscriptionDetails(s) {
 }
 
 function search() {
+  if (!maySearch()) return;
   const query = $('#search').value.trim().toLocaleLowerCase();
-  show('Search results', query ? '<div class="tools">' + Object.entries({ members: 'edit-member', trainers: 'edit-trainer', plans: 'edit-plan', payments: 'receipt' })
+  const sources = manageRecords()
+    ? { members:'edit-member', trainers:'edit-trainer', plans:'edit-plan', payments:'receipt' }
+    : { members:'edit-member' };
+  show('Search results', query ? '<div class="tools">' + Object.entries(sources)
     .flatMap(([k, action]) => state[k].map(record => [record, action, record.name ?? ((record.receiptCode || 'Receipt') + ' · ' + name(byId('subscriptions', record.subscription)?.member))]))
     .filter(([record, action, label]) => (label + ' ' + record.id).toLocaleLowerCase().includes(query)).slice(0, 18)
     .map(([record, action, label]) => btn(label, action, record.id)).join('') + '</div>' : '<p>Enter a name or record reference.</p>');
@@ -745,7 +912,14 @@ const operations = createOperations({
 
 const actions = {
   navigate: navigate, 'filter-members': id => navigate('Members', id), 'filter-subscriptions': id => navigate('Memberships', id),
-  'download-demo': () => downloadFile('gymstack-browser-demo-backup.json', 'application/json', JSON.stringify(state, null, 2)),
+  'download-demo': () => {
+    const copy = structuredClone(state);
+    if (copy.operations) {
+      copy.operations.staff = copy.operations.staff.map(({id, username, name, role, trainerId, enabled}) =>
+        ({id, username, name, role, trainerId, enabled}));
+    }
+    downloadFile('gymstack-browser-demo-backup.json', 'application/json', JSON.stringify(copy, null, 2));
+  },
   close: () => dialog.close(), 'new-member': () => memberForm(), 'edit-member': memberForm,
   'new-trainer': () => trainerForm(), 'edit-trainer': trainerForm, allocate,
   'member-details': memberDetails, 'trainer-allocate': trainerAllocate,
@@ -780,9 +954,15 @@ const actions = {
   'activity-record': id => openActivity(state.activity[Number(id)])
 };
 
+function dispatch(action, id) {
+  if (!Object.hasOwn(actions, action)) return;
+  if (!mayAct(action)) return denyAction();
+  actions[action](id);
+}
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
-  if (button) actions[button.dataset.action]?.(button.dataset.id);
+  if (button) dispatch(button.dataset.action, button.dataset.id);
   for (const menu of document.querySelectorAll('.toolbar-menu[open]')) {
     if (!menu.contains(event.target) || (button && menu.contains(button))) menu.open = false;
   }
@@ -790,12 +970,13 @@ document.addEventListener('click', event => {
 
 screen.addEventListener('change', event => {
   const { id, value } = event.target;
-  if (id === 'period') { period = value; render(); $('#period').focus(); }
+  if (!operations.account()) return;
+  if (manageRecords() && id === 'period') { period = value; render(); $('#period').focus(); }
   if (id === 'filter') { navigate(route.view, value); $('#filter').focus(); }
-  if (id === 'quick' && value) { event.target.value = ''; actions[value](); }
-  if (id === 'report-preset') { reportState.preset = value; render(); $('#report-preset')?.focus(); }
-  if (id === 'report-from') { reportState.preset = 'custom'; reportState.from = value; render(); }
-  if (id === 'report-through') { reportState.preset = 'custom'; reportState.through = value; render(); }
+  if (id === 'quick' && value) { event.target.value = ''; dispatch(value); }
+  if (manageRecords() && id === 'report-preset') { reportState.preset = value; render(); $('#report-preset')?.focus(); }
+  if (manageRecords() && id === 'report-from') { reportState.preset = 'custom'; reportState.from = value; render(); }
+  if (manageRecords() && id === 'report-through') { reportState.preset = 'custom'; reportState.through = value; render(); }
 });
 
 $('#settings').innerHTML = icon('SETTINGS') + '<span class="rail-label">Settings</span>';
@@ -805,6 +986,7 @@ $('#rail-toggle').innerHTML = icon('SIDEBAR');
 document.querySelector('.toolbar search').insertAdjacentHTML('afterbegin', icon('SEARCH'));
 $('#export-workspace').innerHTML = icon('EXPORT') + 'Export';
 $('#export-workspace').addEventListener('click', () => {
+  if (!manageRecords()) return denyAction();
   const settings = state.settings;
   const lines = [
     'GymStack Demo workspace', 'Members: ' + state.members.length,
@@ -817,8 +999,6 @@ $('#export-workspace').addEventListener('click', () => {
   ];
   downloadFile('gymstack-demo-summary.txt','text/plain;charset=utf-8',lines.join('\n'));
 });
-$('#exports').innerHTML = [['members','Members'],['trainers','Trainers'],['subscriptions','Subscriptions'],['payments','Payments'],['plans','Plans']]
-  .map(([id,label]) => btn(label + ' CSV', 'export-csv', id)).join('');
 const railToggle = $('#rail-toggle');
 const setRailCollapsed = collapsed => {
   document.body.classList.toggle('rail-collapsed', collapsed);
@@ -828,7 +1008,8 @@ const setRailCollapsed = collapsed => {
 const compactRail = matchMedia('(max-width:1099px)');
 const expandedRail = matchMedia('(min-width:1200px)');
 const updateSearchPrompt = () => {
-  $('#search').placeholder = compactRail.matches ? 'Find a record…' : 'Find a member, trainer, plan or payment…';
+  $('#search').placeholder = role() === 'FRONT_DESK' ? 'Find a member…'
+    : compactRail.matches ? 'Find a record…' : 'Find a member, trainer, plan or payment…';
 };
 setRailCollapsed(compactRail.matches);
 updateSearchPrompt();
@@ -839,7 +1020,9 @@ compactRail.addEventListener('change', event => {
 expandedRail.addEventListener('change', event => { if (event.matches) setRailCollapsed(false); });
 railToggle.addEventListener('click', () => setRailCollapsed(railToggle.getAttribute('aria-expanded') === 'true'));
 $('#settings').innerHTML = icon('SETTINGS') + '<span class="rail-label">Settings</span>';
-$('#settings').addEventListener('click', settings);
+$('#settings').addEventListener('click', () => { if (manageRecords()) settings(); });
+$('#switch-account').addEventListener('click', () => switchAccount());
+$('#sign-out').addEventListener('click', () => switchAccount(false));
 $('#close').addEventListener('click', () => dialog.close());
 $('#back').addEventListener('click', () => travel(back, forward));
 $('#forward').addEventListener('click', () => travel(forward, back));
@@ -849,24 +1032,29 @@ $('#search').addEventListener('keydown', event => {
   search();
 });
 $('#reset').addEventListener('click', () => {
+  if (!manageRecords()) return denyAction();
+  const version = operations.version();
   $('#reset').closest('details').open = false;
   show('Reset Demo', '<p>Replace all browser Demo records and preferences with the complete GymStack sample workspace?</p>' +
     '<p>Download a copy first to keep any members, payments or preferences you entered.</p><div class="tools">' +
     btn('Download current records', 'download-demo') + btn('Cancel', 'close') +
     '<button class="primary" id="confirm-reset">Reset fictional records</button></div>');
   $('#confirm-reset').addEventListener('click', () => {
+    if (!manageRecords() || operations.version() !== version) return;
     const fresh = makeDemo();
     try { persist(fresh); } catch { body.insertAdjacentHTML('beforeend', '<p role="alert">Browser storage is unavailable.</p>'); return; }
+    if (role() === 'OWNER') switchAccount(false);
     state = fresh;
+    operations.leave();
     back = []; forward = []; route = { view: 'Dashboard', filter: '' };
-    dialog.close(); render();
+    dialog.close(); updateAddress(); render();
     screen.focus();
     $('#announcement').textContent = 'Demo records reset.';
   });
 });
 
 document.addEventListener('keydown', event => {
-  if (!dialog.open && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if (maySearch() && !dialog.open && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault(); $('#search').focus();
   }
   if (!dialog.open && event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
@@ -876,4 +1064,14 @@ document.addEventListener('keydown', event => {
   }
 });
 
-render();
+window.addEventListener('hashchange', () => {
+  const view = routeByHash.get(location.hash);
+  if (!view) return;
+  requestedView = view;
+  if (!operations.account()) return;
+  if (dialog.open) dialog.close();
+  openRequestedView();
+  screen.focus();
+});
+if (operations.account()) openRequestedView();
+else render();

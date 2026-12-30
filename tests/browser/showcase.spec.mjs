@@ -11,6 +11,12 @@ const recordAction = async (page, record, name) => {
   await button(page.getByRole('group', { name: 'Selected record actions' }), name).click();
 };
 const nav = (page, name) => button(page.getByRole('navigation', { name: 'Workspace' }), name);
+async function openDemo(page) {
+  await page.goto('demo/');
+  const explore = button(page, 'Quick explore');
+  await expect(page.getByRole('main')).toHaveAttribute('data-view', /Entry|Dashboard/);
+  if (await explore.isVisible()) await explore.click();
+}
 async function openReports(page) {
   await nav(page, 'Reports').click();
 }
@@ -80,6 +86,8 @@ test('showcase loads at the Pages project path and links to the demo', async ({ 
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole('link', { name: 'Open the interactive demo' }).click();
   await expect(page).toHaveURL(/\/GymStack\/demo\/$/);
+  await expect(page.getByRole('heading', { name: 'Explore GymStack' })).toBeVisible();
+  await button(page, 'Quick explore').click();
   await expect(page.getByRole('heading', { name: 'Gym overview' })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   expect(problems).toEqual([]);
@@ -88,7 +96,7 @@ test('showcase loads at the Pages project path and links to the demo', async ({ 
 test('member, trainer, subscription, payment, and renewal stay linked', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('demo/');
+  await openDemo(page);
   const dialog = page.getByRole('dialog');
   const save = name => button(dialog, name).click();
   await nav(page, 'Trainers').click();
@@ -198,7 +206,7 @@ test('member, trainer, subscription, payment, and renewal stay linked', async ({
 });
 
 test('keyboard search, settings, calendar, persistence, and reset work together', async ({ page }) => {
-  await page.goto('demo/');
+  await openDemo(page);
   const dialog = page.getByRole('dialog');
   const search = page.getByRole('searchbox', { name: 'Search records' });
   await page.keyboard.press('Control+k');
@@ -265,7 +273,7 @@ test('keyboard search, settings, calendar, persistence, and reset work together'
 
 test('a renewal queue payment targets the selected term and shows later expirations', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 12, 12));
-  await page.goto('demo/');
+  await openDemo(page);
   const queue = page.locator('.queue');
   const renewal = queue.locator('.renewal-row').filter({ hasText: 'Ishita Roy' });
   const dialog = page.getByRole('dialog');
@@ -288,7 +296,7 @@ test('showcase and demo fit phones, tablets, and desktops with reduced motion', 
     await page.goto('./');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
-    await page.goto('demo/');
+    await openDemo(page);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await nav(page, 'Memberships').click();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -311,7 +319,7 @@ test('showcase and demo fit phones, tablets, and desktops with reduced motion', 
 test('the seven demo tabs share the same photographic hero at each viewport size', async ({ page }) => {
   for (const width of [320, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('demo/');
+    await openDemo(page);
     const banner = page.locator('main > .hero-layout > .banner');
     await expect(banner.getByRole('heading', { name: 'Gym overview' })).toBeVisible();
     const photo = await banner.evaluate(node => {
@@ -352,7 +360,7 @@ test('the seven demo tabs share the same photographic hero at each viewport size
 });
 
 test('v1.4.0 i18n, branded receipts, CSV import and reports work cleanly in browser demo', async ({ page }) => {
-  await page.goto('demo/');
+  await openDemo(page);
   const dialog = page.getByRole('dialog');
 
   // Switch currency to USD and set receipt prefix + tax ID
@@ -411,7 +419,7 @@ test('v1.4.0 i18n, branded receipts, CSV import and reports work cleanly in brow
 
 test('native sample workspace loads on first visit and only replaces earlier records after an explicit reset', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-13T06:30:00Z'));
-  await page.goto('demo/');
+  await openDemo(page);
   const counts = page.locator('.summary-row .metric');
   await expect(counts).toHaveText(['18', '4', '17']);
   await expect(page.locator('.revenue-head .metric')).toContainText('₹70,500');
