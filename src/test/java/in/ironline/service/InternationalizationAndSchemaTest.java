@@ -79,7 +79,7 @@ class InternationalizationAndSchemaTest {
                 WorkspaceSettings.defaults(false).withReceiptProfile("+91 98765 00001", "desk@ironline.invalid",
                         "29ABCDE1234F1Z5", "IRON", "Thank you.", WorkspaceSettings.GymLogo.of(new byte[]{1, 2, 3, 4}))
         };
-        GymService service = new GymService(store, Clock.fixed(NOW, ZoneOffset.UTC), new GymData(), () -> active[0]);
+        GymService service = FixtureServices.service(store, Clock.fixed(NOW, ZoneOffset.UTC), new GymData(), () -> active[0]);
         store.saveSettings(active[0]);
 
         service.saveMember("Asha Dey", "+91 90000 00001", "asha@example.invalid");
@@ -144,8 +144,8 @@ class InternationalizationAndSchemaTest {
         Instant boundaryUtc = Instant.parse("2026-12-14T20:30:00Z");
         Clock boundaryClock = Clock.fixed(boundaryUtc, ZoneOffset.UTC);
 
-        GymService tokyoService = new GymService(TestWorkspaces.live(dir.resolve("jp")), boundaryClock, new GymData(), () -> settingsTokyo);
-        GymService nyService = new GymService(TestWorkspaces.live(dir.resolve("ny")), boundaryClock, new GymData(), () -> settingsNewYork);
+        GymService tokyoService = FixtureServices.service(TestWorkspaces.live(dir.resolve("jp")), boundaryClock, new GymData(), () -> settingsTokyo);
+        GymService nyService = FixtureServices.service(TestWorkspaces.live(dir.resolve("ny")), boundaryClock, new GymData(), () -> settingsNewYork);
         assertEquals(LocalDate.of(2026, 12, 15), tokyoService.today());
         assertEquals(LocalDate.of(2026, 12, 14), nyService.today());
         assertEquals("2026-12-15", Formats.date(tokyoService.today(), settingsTokyo));

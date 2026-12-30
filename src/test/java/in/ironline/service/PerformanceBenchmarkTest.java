@@ -92,7 +92,7 @@ class PerformanceBenchmarkTest {
         Clock clock = Clock.fixed(Instant.parse("2026-12-14T10:00:00Z"), ZoneOffset.UTC);
         var ops = new OperationsStore(store, clock, false);
         char[] secret = "benchmark passphrase".toCharArray();
-        var owner = ops.createOwner("owner", "Owner", secret);
+        var owner = ops.enrollOwner("owner", "Owner", secret).session();
         for (int i = 0; i < 400; i++) {
             ops.checkIn(owner, large.members().get(i).id());
         }

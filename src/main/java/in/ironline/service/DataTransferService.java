@@ -239,6 +239,7 @@ public final class DataTransferService {
 
     public static ImportOutcome commitImport(FileGymStore store, GymService service,
                                              ImportPreview preview, boolean skipErrorRows) throws GymException, IOException {
+        service.requireOwnerAccess();
         if (!preview.headerErrors().isEmpty()) {
             throw new GymException(String.join(" ", preview.headerErrors()));
         }
@@ -248,14 +249,14 @@ public final class DataTransferService {
         if (preview.readyCount() == 0) {
             throw new GymException("No new valid rows were found to import.");
         }
-        verifyPreviewMatchesWorkspace(store, service.data(), service.settings(), preview);
-        BackupEntry safety = store.createBackup(BackupEntry.Kind.SAFETY);
+        var safety = new java.util.concurrent.atomic.AtomicReference<BackupEntry>();
         service.applyBatchChecked(current -> {
             verifyPreviewMatchesWorkspace(store, current, service.settings(), preview);
+            safety.set(store.createBackup(BackupEntry.Kind.SAFETY));
             return preview.stagedData();
         });
         return new ImportOutcome(preview.readyCount(), preview.duplicateCount(),
-                skipErrorRows ? preview.errorCount() : 0, safety);
+                skipErrorRows ? preview.errorCount() : 0, safety.get());
     }
 
     private static void verifyPreviewMatchesWorkspace(FileGymStore store, GymData currentData,

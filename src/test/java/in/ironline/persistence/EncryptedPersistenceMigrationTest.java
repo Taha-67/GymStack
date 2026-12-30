@@ -1,5 +1,6 @@
 package in.ironline.persistence;
 
+import in.ironline.service.FixtureServices;
 import in.ironline.model.*;
 import in.ironline.service.GymService;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class EncryptedPersistenceMigrationTest {
 
         WorkspaceSettings piiSettings = WorkspaceSettings.defaults(false)
                 .withReceiptProfile("9876543210", "owner@secretgym.invalid", "29ABCDE1234F1Z5", "GS", "Keep fit", WorkspaceSettings.GymLogo.EMPTY);
-        GymService service = new GymService(store, CLOCK, new GymData(), () -> piiSettings);
+        GymService service = FixtureServices.service(store, CLOCK, new GymData(), () -> piiSettings);
         service.saveMember("Secret Member Alpha", "9988776655", "alpha@secret.invalid");
         store.saveSettings(piiSettings);
         BackupEntry backup = store.createBackup(BackupEntry.Kind.MANUAL);
@@ -89,7 +90,7 @@ class EncryptedPersistenceMigrationTest {
         FileGymStore store = new FileGymStore(wsDir, false);
         char[] initialPass = "InitialPassphrase#2026".toCharArray();
         char[] recovery1 = store.setupLiveWithPassphrase(initialPass);
-        new GymService(store, CLOCK, new GymData()).saveMember("Rotated Member", "9112233445", "");
+        FixtureServices.service(store, CLOCK, new GymData()).saveMember("Rotated Member", "9112233445", "");
 
         // Tamper page 2 on a copy of the database and confirm opening with the valid DEK rejects it.
         Path copyDb = temp.resolve("tamper-copy.db");
@@ -215,7 +216,7 @@ class EncryptedPersistenceMigrationTest {
 
         // OperationsStore must reject disabling the sole Owner account cleanly.
         OperationsStore ops = new OperationsStore(safeStore, CLOCK, false);
-        OperationsStore.Session owner = ops.createOwner("owner", "Gym Owner", "OwnerSecret!2026".toCharArray());
+        OperationsStore.Session owner = ops.enrollOwner("owner", "Gym Owner", "OwnerSecret!2026".toCharArray()).session();
         String ownerId = owner.staff().id();
         assertThrows(GymException.class, () -> ops.setStaffEnabled(owner, ownerId, false));
     }
@@ -226,7 +227,7 @@ class EncryptedPersistenceMigrationTest {
         FileGymStore store = new FileGymStore(wsDir, false);
         char[] pass = "RotationGuard!2026".toCharArray();
         char[] recovery1 = store.setupLiveWithPassphrase(pass);
-        GymService service = new GymService(store, CLOCK, new GymData());
+        GymService service = FixtureServices.service(store, CLOCK, new GymData());
         service.saveMember("Before Rotation", "9100000011", "before@gym.invalid");
 
         // Export portable backup before rotation and save a copy of the pre-rotation key envelope.
@@ -269,10 +270,10 @@ class EncryptedPersistenceMigrationTest {
         Path wsDir = temp.resolve("leak-check");
         FileGymStore store = new FileGymStore(wsDir, false);
         store.setupLiveWithPassphrase("NoLeakPassphrase!2026".toCharArray());
-        GymService service = new GymService(store, CLOCK, new GymData());
+        GymService service = FixtureServices.service(store, CLOCK, new GymData());
         service.saveMember("Canary Secret Member", "9998887776", "canary@secret.invalid");
         OperationsStore ops = new OperationsStore(store, CLOCK, false);
-        var owner = ops.createOwner("owner", "Canary Owner", "OwnerLongSecret!2026".toCharArray());
+        var owner = ops.enrollOwner("owner", "Canary Owner", "OwnerLongSecret!2026".toCharArray()).session();
         ops.checkIn(owner, service.data().members().getFirst().id());
         store.createBackup(BackupEntry.Kind.MANUAL);
         store.lockWorkspaceKey();
@@ -297,7 +298,7 @@ class EncryptedPersistenceMigrationTest {
         FileGymStore store = new FileGymStore(wsDir, false);
         char[] pass1 = "InitialRotationKey!2026".toCharArray();
         store.setupLiveWithPassphrase(pass1);
-        new GymService(store, CLOCK, new GymData()).saveMember("Crash Recovery Member", "9000001234", "");
+        FixtureServices.service(store, CLOCK, new GymData()).saveMember("Crash Recovery Member", "9000001234", "");
 
         byte[] preRotationEnvelope = Files.readAllBytes(store.keyEnvelopeFile());
         char[] recovery2 = store.rotateEncryptionAndRecoveryKey(pass1);

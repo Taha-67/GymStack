@@ -18,6 +18,9 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.Pane;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -42,7 +45,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIf("isDesktopEnabled")
 class DesktopSmokeTest {
-    private final AtomicReference<Throwable> fxError = new AtomicReference<>();
+    private static final String OWNER_LOGIN = "test.owner";
+    private static final String OWNER_PASSWORD = "test owner password";
+    private static final AtomicReference<Throwable> fxError = new AtomicReference<>();
     private GymApp app;
     private Stage stage;
 
@@ -54,11 +59,8 @@ class DesktopSmokeTest {
         return Boolean.getBoolean("gymstack.desktopScreenshots") || Boolean.getBoolean("ironline.desktopScreenshots");
     }
 
-    @Test
-    @Timeout(120)
-    void desktopWorkflowsPersistAndRenderAtLaptopSizes() throws Exception {
-        Path evidence = Files.createDirectories(Path.of("target", "desktop-checks"));
-        Path fixture = Files.createTempDirectory(evidence, "workspace-");
+    @BeforeAll
+    static void startToolkit() {
         Platform.startup(() -> {
             Platform.setImplicitExit(false);
             Thread.currentThread().setUncaughtExceptionHandler((thread, error) -> {
@@ -66,60 +68,111 @@ class DesktopSmokeTest {
                 error.printStackTrace();
             });
         });
-        try {
-            open(fixture);
-            if (Boolean.getBoolean("gymstack.sageTest")) {
-                fx(() -> {
-                    var appearance = root("#workspace-menu", MenuButton.class).getItems().stream()
-                            .filter(item -> item.getText().equals("Appearance")).findFirst().orElseThrow();
-                    ((javafx.scene.control.Menu) appearance).getItems().getLast().fire();
-                    assertTrue(stage.getScene().getStylesheets().contains(GymApp.SAGE_STYLESHEET));
-                    return null;
-                });
-            }
-            var primaryVisual = fx(() -> javafx.stage.Screen.getPrimary().getVisualBounds());
-            System.out.printf(Locale.ROOT, "Primary visual bounds: %.0fx%.0f%n",
-                    primaryVisual.getWidth(), primaryVisual.getHeight());
-            assertTrue(fx(stage::isMaximized), "A workspace without window preferences starts maximized");
-            demoDashboardAndSearch(evidence);
-            verifySharedPageHero();
-            verifyOperations(evidence);
-            switchWorkspace("Switch to live workspace", "Live workspace opened.");
-            assertEquals(WorkspaceSettings.defaults(false), fx(app::settings));
-            registerAndEdit(evidence);
-            addAndAllocateTrainer(evidence);
-            createPlanAndRenew(evidence);
-            recordAndFilterPayment(evidence);
-            if (fx(stage::isMaximized)) resize(980, 620);
-            double restoredWidth = fx(stage::getWidth);
-            close();
-            open(fixture);
-            assertEquals(Boolean.getBoolean("gymstack.sageTest"),
-                    fx(() -> stage.getScene().getStylesheets().contains(GymApp.SAGE_STYLESHEET)));
-            assertFalse(fx(stage::isMaximized));
-            await(() -> Math.abs(stage.getWidth() - restoredWidth) <= 1);
-            assertEquals(restoredWidth, fx(stage::getWidth), 1);
-            removeWithConfirmation(evidence);
-            switchWorkspace("Switch to demo workspace", "Demo workspace opened.");
-            assertEquals("North branch", fx(() -> app.settings().branch()));
-            assertFalse(fx(() -> app.settings().renewalBadge()));
-            verifyBackupsDialog(evidence);
-            verifyV140DesktopFeatures(evidence);
-            fx(() -> { root("#workspace-menu", MenuButton.class).getItems().getLast().fire(); return null; });
-            captureScene(dialog().getScene(), evidence.resolve("reset-demo-dialog.png"));
-            fireDialog();
-            awaitNotice("Demo records reset.");
-            assertEquals(18, fx(() -> app.service().data().members().size()));
-            verifyLiveOperationsLock();
-            assertNull(fxError.get());
-        } finally {
+    }
+
+    @AfterEach
+    void closeTestWorkspace() throws Exception {
+        fx(() -> {
+            for (Window window : List.copyOf(Window.getWindows())) window.hide();
+            if (app != null) app.stop();
+            return null;
+        });
+    }
+
+    @AfterAll
+    static void stopToolkit() {
+        Platform.exit();
+    }
+
+    @Test
+    @Timeout(45)
+    void liveRequiresEnrollmentAndFreshSignIn(@org.junit.jupiter.api.io.TempDir Path fixture) throws Exception {
+        open(fixture);
+        enterWorkspace("Switch to live workspace", "Live workspace opened.");
+        assertTrue(fx(() -> hasLockedButton("Set up Owner")));
+        assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        fx(() -> { lockedButton("Set up Owner").fire(); return null; });
+        await(() -> operationsButton("Create owner account") != null);
+        fillStaffCredentials(OWNER_LOGIN, OWNER_PASSWORD, true);
+        await(() -> operationsButton("Unlock workspace") != null);
+        dismissOwnerRecoveryCode();
+        unlockOwner();
+        assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        fx(() -> {
+            app.operations().addStaff(app.activeSession(), "test.desk", "Synthetic desk",
+                    in.ironline.persistence.OperationsStore.Role.FRONT_DESK, null, "test desk password".toCharArray());
+            root("#workspace-menu", MenuButton.class).getItems().stream()
+                    .filter(item -> "Lock Live workspace".equals(item.getText())).findFirst().orElseThrow().fire();
+            return null;
+        });
+        assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        fx(() -> { lockedButton("Staff sign-in").fire(); return null; });
+        awaitStaffCredentials("Sign in");
+        assertNotNull(fx(() -> operationsButton("Recover Owner password")));
+        signIntoOperations("test.desk", "test desk password");
+        await(() -> operationsButton("Sign out") != null && !stage.getScene().getRoot().isDisabled());
+        assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        assertNull(fx(() -> operationsButton("Unlock workspace")));
+        fx(() -> { operationsButton("Sign out").fire(); return null; });
+        await(() -> hasLockedButton("Staff sign-in"));
+        authenticateOwnerIfLocked();
+        assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        close();
+        open(fixture);
+        assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        assertNull(fxError.get());
+    }
+
+    @Test
+    @Timeout(120)
+    void desktopWorkflowsPersistAndRenderAtLaptopSizes() throws Exception {
+        Path evidence = Files.createDirectories(Path.of("target", "desktop-checks"));
+        Path fixture = Files.createTempDirectory(evidence, "workspace-");
+        open(fixture);
+        if (Boolean.getBoolean("gymstack.sageTest")) {
             fx(() -> {
-                for (Window window : java.util.List.copyOf(Window.getWindows())) window.hide();
-                if (app != null) app.stop();
+                var appearance = root("#workspace-menu", MenuButton.class).getItems().stream()
+                        .filter(item -> item.getText().equals("Appearance")).findFirst().orElseThrow();
+                ((javafx.scene.control.Menu) appearance).getItems().getLast().fire();
+                assertTrue(stage.getScene().getStylesheets().contains(GymApp.SAGE_STYLESHEET));
                 return null;
             });
-            Platform.exit();
         }
+        var primaryVisual = fx(() -> javafx.stage.Screen.getPrimary().getVisualBounds());
+        System.out.printf(Locale.ROOT, "Primary visual bounds: %.0fx%.0f%n",
+                primaryVisual.getWidth(), primaryVisual.getHeight());
+        assertTrue(fx(stage::isMaximized), "A workspace without window preferences starts maximized");
+        demoDashboardAndSearch(evidence);
+        verifySharedPageHero();
+        verifyOperations(evidence);
+        switchWorkspace("Switch to live workspace", "Live workspace opened.");
+        assertEquals(WorkspaceSettings.defaults(false), fx(app::settings));
+        registerAndEdit(evidence);
+        addAndAllocateTrainer(evidence);
+        createPlanAndRenew(evidence);
+        recordAndFilterPayment(evidence);
+        if (fx(stage::isMaximized)) resize(980, 620);
+        double restoredWidth = fx(stage::getWidth);
+        close();
+        open(fixture);
+        assertEquals(Boolean.getBoolean("gymstack.sageTest"),
+                fx(() -> stage.getScene().getStylesheets().contains(GymApp.SAGE_STYLESHEET)));
+        assertFalse(fx(stage::isMaximized));
+        await(() -> Math.abs(stage.getWidth() - restoredWidth) <= 1);
+        assertEquals(restoredWidth, fx(stage::getWidth), 1);
+        removeWithConfirmation(evidence);
+        switchWorkspace("Switch to demo workspace", "Demo workspace opened.");
+        assertEquals("North branch", fx(() -> app.settings().branch()));
+        assertFalse(fx(() -> app.settings().renewalBadge()));
+        verifyBackupsDialog(evidence);
+        verifyV140DesktopFeatures(evidence);
+        fx(() -> { root("#workspace-menu", MenuButton.class).getItems().getLast().fire(); return null; });
+        captureScene(dialog().getScene(), evidence.resolve("reset-demo-dialog.png"));
+        fireDialog();
+        awaitNotice("Demo records reset.");
+        assertEquals(18, fx(() -> app.service().data().members().size()));
+        verifyLiveOperationsLock();
+        assertNull(fxError.get());
     }
 
     private void demoDashboardAndSearch(Path evidence) throws Exception {
@@ -1071,10 +1124,14 @@ class DesktopSmokeTest {
         });
         await(() -> Window.getWindows().stream().filter(Window::isShowing).anyMatch(w ->
                 w != stage && w.getScene() != null && w.getScene().lookup("#workspace-key-primary") != null)
+                || hasLockedButton("Staff sign-in") || hasLockedButton("Set up Owner")
                 || (root("#save-notice", Label.class) != null
                     && "Ready".equals(root("#save-notice", Label.class).getText())));
         completeWorkspaceKeyIfShown("SmokeTestPassphrase!2026");
-        awaitNotice("Ready");
+        await(() -> hasLockedButton("Staff sign-in") || hasLockedButton("Set up Owner")
+                || (root("#save-notice", Label.class) != null
+                    && "Ready".equals(root("#save-notice", Label.class).getText())));
+        authenticateOwnerIfLocked();
     }
 
     private void close() throws Exception {
@@ -1087,6 +1144,11 @@ class DesktopSmokeTest {
     }
 
     private void switchWorkspace(String menuItem, String message) throws Exception {
+        enterWorkspace(menuItem, message);
+        authenticateOwnerIfLocked();
+    }
+
+    private void enterWorkspace(String menuItem, String message) throws Exception {
         fx(() -> {
             root("#workspace-menu", MenuButton.class).getItems().stream()
                     .filter(item -> menuItem.equals(item.getText())).findFirst().orElseThrow().fire();
@@ -1094,11 +1156,13 @@ class DesktopSmokeTest {
         });
         await(() -> Window.getWindows().stream().filter(Window::isShowing).anyMatch(w ->
                 w != stage && w.getScene() != null && w.getScene().lookup("#workspace-key-primary") != null)
+                || hasLockedButton("Staff sign-in") || hasLockedButton("Set up Owner")
                 || (root("#save-notice", Label.class) != null
                     && message.equals(root("#save-notice", Label.class).getText())));
         completeWorkspaceKeyIfShown("SmokeTestPassphrase!2026");
-        awaitNotice(message);
         dismissGeneratedRecoveryKeyIfShown();
+        if (menuItem.contains("live")) await(() -> hasLockedButton("Staff sign-in") || hasLockedButton("Set up Owner"));
+        else awaitNotice(message);
     }
 
     private void completeWorkspaceKeyIfShown(String passphrase) throws Exception {
@@ -1371,7 +1435,7 @@ class DesktopSmokeTest {
         switchWorkspace("Switch to live workspace", "Live workspace opened.");
         fx(() -> {
             var operations = app.operations();
-            var owner = operations.createOwner("test.owner", "Synthetic owner", "test owner password".toCharArray());
+            var owner = app.activeSession();
             operations.addStaff(owner, "test.desk", "Synthetic desk", in.ironline.persistence.OperationsStore.Role.FRONT_DESK,
                     null, "test desk password".toCharArray());
             operations.signOut(owner);
@@ -1380,7 +1444,7 @@ class DesktopSmokeTest {
         });
         assertNull(fx(() -> stage.getScene().lookup("#export-records")));
         fx(() -> { lockedButton("Staff sign-in").fire(); return null; });
-        await(() -> operationsButton("Sign in") != null);
+        awaitStaffCredentials("Sign in");
         signIntoOperations("test.desk", "test desk password");
         await(() -> operationsButton("Attendance") != null
                 && operationsButton("Sign out") != null
@@ -1396,7 +1460,7 @@ class DesktopSmokeTest {
         });
         await(() -> stage.getScene().lookup("#export-records") == null && hasLockedButton("Staff sign-in"));
         fx(() -> { lockedButton("Staff sign-in").fire(); return null; });
-        await(() -> operationsButton("Sign in") != null);
+        awaitStaffCredentials("Sign in");
         signIntoOperations("test.owner", "test owner password");
         await(() -> operationsButton("Unlock workspace") != null && !operationsButton("Unlock workspace").isDisabled());
         fx(() -> { operationsButton("Unlock workspace").fire(); return null; });
@@ -1417,6 +1481,49 @@ class DesktopSmokeTest {
     }
 
     private void signIntoOperations(String username, String password) throws Exception {
+        fillStaffCredentials(username, password, false);
+    }
+
+    private void authenticateOwnerIfLocked() throws Exception {
+        boolean setup = fx(() -> hasLockedButton("Set up Owner"));
+        if (!setup && !fx(() -> hasLockedButton("Staff sign-in"))) return;
+        fx(() -> { lockedButton(setup ? "Set up Owner" : "Staff sign-in").fire(); return null; });
+        awaitStaffCredentials(setup ? "Create owner account" : "Sign in");
+        fillStaffCredentials(OWNER_LOGIN, OWNER_PASSWORD, setup);
+        await(() -> operationsButton("Unlock workspace") != null);
+        if (setup) dismissOwnerRecoveryCode();
+        unlockOwner();
+    }
+
+    private void awaitStaffCredentials(String submit) throws Exception {
+        await(() -> operationsButton(submit) != null || Window.getWindows().stream()
+                .anyMatch(window -> window != stage && window.isShowing() && window.getScene() != null
+                        && window.getScene().lookup("#workspace-key-primary") != null));
+        completeWorkspaceKeyIfShown("SmokeTestPassphrase!2026");
+        await(() -> operationsButton(submit) != null);
+    }
+
+    private void dismissOwnerRecoveryCode() throws Exception {
+        await(() -> Window.getWindows().stream().anyMatch(window -> window.getScene() != null
+                && window.getScene().lookup("#owner-password-recovery-display") != null));
+        fx(() -> {
+            for (Window window : List.copyOf(Window.getWindows())) {
+                if (window.getScene() != null && window.getScene().lookup("#owner-password-recovery-display") != null) {
+                    var pane = (DialogPane) window.getScene().getRoot();
+                    ((Button) pane.lookupButton(ButtonType.CLOSE)).fire();
+                }
+            }
+            return null;
+        });
+    }
+
+    private void unlockOwner() throws Exception {
+        await(() -> operationsButton("Unlock workspace") != null && !operationsButton("Unlock workspace").isDisabled());
+        fx(() -> { operationsButton("Unlock workspace").fire(); return null; });
+        await(() -> stage.getScene().lookup("#nav-reports") != null);
+    }
+
+    private void fillStaffCredentials(String username, String password, boolean setup) throws Exception {
         fx(() -> {
             var operationsPage = stage.getScene().lookup("#page-operations");
             TextField login = operationsPage.lookupAll(".text-field").stream().filter(TextField.class::isInstance)
@@ -1424,7 +1531,10 @@ class DesktopSmokeTest {
                     .findFirst().orElseThrow();
             login.setText(username);
             ((javafx.scene.control.PasswordField) operationsPage.lookup(".password-field")).setText(password);
-            operationsButton("Sign in").fire();
+            if (setup) operationsPage.lookupAll(".text-field").stream().filter(TextField.class::isInstance)
+                    .map(TextField.class::cast).filter(field -> "Display name".equals(field.getPromptText()))
+                    .findFirst().orElseThrow().setText("Synthetic Owner");
+            operationsButton(setup ? "Create owner account" : "Sign in").fire();
             return null;
         });
     }

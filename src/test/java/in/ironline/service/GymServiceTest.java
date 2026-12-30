@@ -35,7 +35,7 @@ class GymServiceTest {
     }
 
     private GymService reopen() throws IOException {
-        return new GymService(TestWorkspaces.live(directory), CLOCK, new GymData());
+        return FixtureServices.service(TestWorkspaces.live(directory), CLOCK, new GymData());
     }
 
     private UUID member(String name, String phone) throws Exception {
@@ -280,7 +280,7 @@ class GymServiceTest {
         });
         assertThrows(GymException.class, () -> service.adjustPayment(original.id(),
                 Payment.AdjustmentKind.REFUND, new BigDecimal("30.00"), "Sample refund", "fixture-owner"));
-        assertEquals(1, service.data().payments().size());
+        assertEquals(1, reopen().data().payments().size());
         service = reopen();
         service.adjustPayment(original.id(), Payment.AdjustmentKind.REFUND,
                 new BigDecimal("30.00"), "Sample refund", "fixture-owner");
@@ -313,7 +313,7 @@ class GymServiceTest {
     void demoResetIsIsolatedAndReportMatchesStoredRecords() throws Exception {
         member("Independent workspace", "0000000001");
         FileGymStore store = new FileGymStore(directory, true);
-        GymService demo = new GymService(store, CLOCK, DemoData.create(TODAY));
+        GymService demo = FixtureServices.service(store, CLOCK, DemoData.create(TODAY));
         GymData saved = store.load();
         assertEquals(18, saved.members().size());
         assertEquals(4, saved.trainers().size());
@@ -345,7 +345,7 @@ class GymServiceTest {
             @Override public GymData load() { return new GymData(); }
             @Override public void save(GymData data) throws IOException { throw new IOException("Disk full"); }
         };
-        GymService local = new GymService(failing, CLOCK, new GymData());
+        GymService local = FixtureServices.service(failing, CLOCK, new GymData());
         assertThrows(IOException.class, () -> local.saveMember("Asha", "0000000001", ""));
         assertTrue(local.data().members().isEmpty());
     }
@@ -375,17 +375,22 @@ class GymServiceTest {
     void serviceEnforcesStaffRoleAuthorizationWhenLiveProtected() throws Exception {
         var liveStore = TestWorkspaces.live(directory.resolve("live-rbac"));
         var liveService = new GymService(liveStore, CLOCK, new GymData());
+        assertThrows(GymException.class, () -> liveService.saveMember("Blocked", "0000000002", ""));
+        assertThrows(IllegalStateException.class, liveService::data);
         var ops = new in.ironline.persistence.OperationsStore(liveStore, CLOCK, false);
         var active = new java.util.concurrent.atomic.AtomicReference<in.ironline.persistence.OperationsStore.Session>();
         liveService.setAccessGuard(scope -> ops.requireScope(active.get(), scope == GymService.AccessScope.OWNER));
 
-        // Before an owner exists, initial setup writes are allowed.
-        liveService.saveTrainer(null, "Vikram Rao", "0000000101", "Strength", 5);
-        var trainerId = liveService.data().trainers().getFirst().id();
+        assertThrows(GymException.class,
+                () -> liveService.saveTrainer(null, "Vikram Rao", "0000000101", "Strength", 5));
 
         char[] secret = "strong test passphrase".toCharArray();
         try {
-            var owner = ops.createOwner("owner", "Owner", secret);
+            var owner = ops.enrollOwner("owner", "Owner", secret).session();
+            active.set(owner);
+            liveService.saveTrainer(null, "Vikram Rao", "0000000101", "Strength", 5);
+            var trainerId = liveService.data().trainers().getFirst().id();
+            active.set(null);
             ops.addStaff(owner, "desk", "Desk", in.ironline.persistence.OperationsStore.Role.FRONT_DESK, null, secret);
             ops.addStaff(owner, "coach", "Coach", in.ironline.persistence.OperationsStore.Role.TRAINER, trainerId, secret);
             var desk = ops.signIn("desk", secret);
@@ -404,7 +409,9 @@ class GymServiceTest {
             // Front desk can manage members, but cannot manage plans, delete members, or reset.
             active.set(desk);
             liveService.saveMember("Asha", "0000000001", "");
-            var memberId = liveService.data().members().getFirst().id();
+            assertThrows(IllegalStateException.class, liveService::data);
+            assertThrows(IllegalStateException.class, liveService::settings);
+            var memberId = liveService.attendanceMembers().getFirst().id();
             assertThrows(GymException.class, () -> liveService.removeMember(memberId));
             assertThrows(GymException.class, () -> liveService.savePlan(null, "Base", Plan.Term.MONTHLY, new BigDecimal("1500.00"), true));
             assertThrows(GymException.class, () -> liveService.reset(new GymData()));

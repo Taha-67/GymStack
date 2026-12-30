@@ -73,7 +73,7 @@ class DataTransferServiceTest {
     void phoneNormalizationSupportsLocalAndInternationalExportsWithoutGuessingCountry() throws Exception {
         var regional = WorkspaceSettings.defaults(false).withRegional("en-GB", "GBP", "Europe/London",
                 WorkspaceSettings.DateStyle.MEDIUM_DMY);
-        var service = new GymService(TestWorkspaces.live(dir), CLOCK, new GymData(), () -> regional);
+        var service = FixtureServices.service(TestWorkspaces.live(dir), CLOCK, new GymData(), () -> regional);
         service.saveMember("Local", "020 1234 5678", "");
         service.saveMember("International", "+91 92123 45678", "");
         assertEquals("02012345678", service.data().members().getFirst().phone());
@@ -90,7 +90,7 @@ class DataTransferServiceTest {
     @Test
     void previewDetectsDuplicatesAndErrorsAndImportCommitsAtomicallyWithSafetyBackup() throws Exception {
         FileGymStore store = TestWorkspaces.live(dir);
-        GymService service = new GymService(store, CLOCK, new GymData());
+        GymService service = FixtureServices.service(store, CLOCK, new GymData());
         service.saveMember("Existing Member", "9100000001", "existing@example.invalid");
         service.saveTrainer(null, "Coach Vikram", "9200000001", "Strength", 1);
 
@@ -171,7 +171,7 @@ class DataTransferServiceTest {
     void failedStoreCommitRollsBackImportAndLeavesDataUnchanged() throws Exception {
         Path dbDir = dir.resolve("locked-commit");
         FileGymStore realStore = TestWorkspaces.live(dbDir);
-        GymService working = new GymService(realStore, CLOCK, new GymData());
+        GymService working = FixtureServices.service(realStore, CLOCK, new GymData());
         working.saveMember("Initial", "9000000001", "");
 
         var preview = DataTransferService.preview(EntityKind.MEMBERS,
@@ -181,7 +181,7 @@ class DataTransferServiceTest {
         assertEquals(1, preview.readyCount());
 
         // Point GymService at a failing store to simulate an atomic DB write failure during import
-        GymService failingService = new GymService(new in.ironline.persistence.GymStore() {
+        GymService failingService = FixtureServices.service(new in.ironline.persistence.GymStore() {
             @Override public GymData load() { return working.data(); }
             @Override public void save(GymData data) throws IOException { throw new IOException("Simulated I/O failure"); }
         }, CLOCK, working.data());
@@ -196,7 +196,7 @@ class DataTransferServiceTest {
         Path dbDir = dir.resolve("stale-preview");
         FileGymStore liveStore = TestWorkspaces.live(dbDir);
         WorkspaceSettings[] settingsRef = {WorkspaceSettings.defaults(false)};
-        GymService service = new GymService(liveStore, CLOCK, new GymData(), () -> settingsRef[0]);
+        GymService service = FixtureServices.service(liveStore, CLOCK, new GymData(), () -> settingsRef[0]);
         service.saveMember("Original", "9000000001", "");
 
         var preview = DataTransferService.preview(EntityKind.MEMBERS,
@@ -219,7 +219,7 @@ class DataTransferServiceTest {
 
         // Case 3: Demo vs Live workspace mismatch rejected
         FileGymStore demoStore = new FileGymStore(dbDir, true);
-        GymService demoService = new GymService(demoStore, CLOCK, new GymData(), () -> settingsRef[0]);
+        GymService demoService = FixtureServices.service(demoStore, CLOCK, new GymData(), () -> settingsRef[0]);
         assertThrows(GymException.class, () -> DataTransferService.commitImport(demoStore, demoService, preview2, false));
     }
 
@@ -228,7 +228,7 @@ class DataTransferServiceTest {
         Path dbDir = dir.resolve("receipt-hwm");
         FileGymStore store = TestWorkspaces.live(dbDir);
         WorkspaceSettings settings = WorkspaceSettings.defaults(false);
-        GymService service = new GymService(store, CLOCK, new GymData(), () -> settings);
+        GymService service = FixtureServices.service(store, CLOCK, new GymData(), () -> settings);
 
         service.saveMember("Member A", "9000000011", "a@example.invalid");
         service.saveMember("Member B", "9000000012", "b@example.invalid");
@@ -258,5 +258,16 @@ class DataTransferServiceTest {
         assertEquals("GS-2026-0003", service.data().payments().getLast().receiptNumber());
         assertNotNull(service.data().payments().getLast().receiptSnapshot());
         assertEquals("9000000013", service.data().payments().getLast().receiptSnapshot().memberPhone());
+    }
+
+    @Test
+    void deniedLiveImportCreatesNoSafetyBackup() throws Exception {
+        var live = TestWorkspaces.live(dir.resolve("denied-import"));
+        var service = new GymService(live, CLOCK, new GymData());
+        var before = live.listBackups();
+        var denied = assertThrows(in.ironline.model.GymException.class,
+                () -> DataTransferService.commitImport(live, service, null, false));
+        assertTrue(denied.getMessage().contains("authenticated Live"));
+        assertEquals(before, live.listBackups());
     }
 }

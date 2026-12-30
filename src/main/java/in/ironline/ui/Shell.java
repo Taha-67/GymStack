@@ -600,6 +600,10 @@ final class Shell {
                         app.service().reset(DemoData.create(today()));
                     }, "Demo records reset.", this::closeOperations));
             workspaceMenu.getItems().add(reset);
+        } else {
+            MenuItem lockWorkspace = new MenuItem("Lock Live workspace");
+            lockWorkspace.setOnAction(event -> app.lockLive());
+            workspaceMenu.getItems().add(lockWorkspace);
         }
     }
 

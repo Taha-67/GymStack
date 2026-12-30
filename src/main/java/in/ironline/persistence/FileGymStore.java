@@ -404,13 +404,8 @@ public final class FileGymStore implements GymStore {
 
     @Override
     public synchronized void reset(GymData data) throws IOException {
-        byte[] key = activeKeyOrNull();
-        try {
-            SqliteDatabase.save(dbFile, data, null, demo, Map.of(), demo, key);
-            if (!demo) archivePlaintextLiveSettingsIfPresent();
-        } finally {
-            clearArray(key);
-        }
+        if (!demo) throw new IOException("Live records cannot be reset.");
+        SqliteDatabase.save(dbFile, data, null, true, Map.of(), true, null);
     }
 
     /** Commits records and settings atomically in SQLite; only Demo syncs a non-secret .properties mirror. */
@@ -579,6 +574,10 @@ public final class FileGymStore implements GymStore {
     }
 
     public synchronized WorkspaceState validateBackup(Path source, char[] backupCredential) throws IOException {
+        return validateBackup(source, backupCredential, null);
+    }
+
+    private WorkspaceState validateBackup(Path source, char[] backupCredential, Path sourceEnvelope) throws IOException {
         Path file = source.toAbsolutePath().normalize();
         if (!Files.isRegularFile(file) || Files.size(file) == 0) {
             throw new IOException("Selected backup file is empty or does not exist.");
@@ -587,7 +586,7 @@ public final class FileGymStore implements GymStore {
         if (checksum == BackupEntry.ChecksumStatus.MISMATCH) {
             throw new IOException("Backup verification failed: SHA-256 checksum does not match " + file.getFileName() + ".");
         }
-        byte[] key = resolveBackupReadKey(file, backupCredential);
+        byte[] key = resolveBackupReadKey(file, backupCredential, sourceEnvelope);
         try {
             var snapshot = SqliteDatabase.readAndVerify(file, workspaceKind(), key);
             return new WorkspaceState(snapshot.data(), snapshot.settings(), false);
@@ -602,37 +601,51 @@ public final class FileGymStore implements GymStore {
         return restoreBackup(source, null);
     }
 
+    @FunctionalInterface
+    interface RestoreSecurity {
+        void preserve(Path staged, byte[] key) throws IOException;
+    }
+
     public synchronized WorkspaceState restoreBackup(Path source, char[] backupCredential) throws IOException {
-        validateBackup(source, backupCredential);
+        return restoreBackup(source, backupCredential, null);
+    }
+
+    synchronized WorkspaceState restoreBackup(Path source, char[] backupCredential, RestoreSecurity security) throws IOException {
+        return restoreBackup(source, backupCredential, null, security);
+    }
+
+    synchronized WorkspaceState restoreBackup(Path source, char[] backupCredential, Path sourceEnvelope,
+                                               RestoreSecurity security) throws IOException {
+        validateBackup(source, backupCredential, sourceEnvelope);
         Files.createDirectories(directory);
         SqliteDatabase.restrictOwnerOnly(directory);
         Path normalizedSource = source.toAbsolutePath().normalize();
         byte[] targetKey = activeKeyOrNull();
-        byte[] backupKey = resolveBackupReadKey(normalizedSource, backupCredential);
+        byte[] backupKey = resolveBackupReadKey(normalizedSource, backupCredential, sourceEnvelope);
         Path staged = Files.createTempFile(directory, (demo ? "demo" : "gym") + "-restore-", ".tmp");
         Path stagedTarget = Files.createTempFile(directory, (demo ? "demo" : "gym") + "-restore-enc-", ".tmp");
         try {
-            Files.copy(normalizedSource, staged, StandardCopyOption.REPLACE_EXISTING);
-            var stagedSnap = SqliteDatabase.readAndVerify(staged, workspaceKind(), backupKey);
+            Path readyToInstall;
+            byte[] stagedKey;
+            if (!demo && backupKey == null) {
+                // Read the explicitly selected legacy source directly into encrypted staging.
+                SqliteDatabase.vacuumInto(normalizedSource, null, stagedTarget, targetKey);
+                readyToInstall = stagedTarget;
+                stagedKey = targetKey;
+            } else {
+                Files.copy(normalizedSource, staged, StandardCopyOption.REPLACE_EXISTING);
+                readyToInstall = staged;
+                stagedKey = backupKey;
+            }
+            var stagedSnap = SqliteDatabase.readAndVerify(readyToInstall, workspaceKind(), stagedKey);
             if (stagedSnap.schemaVersion() < SCHEMA_VERSION) {
                 SettingsLoadResult imported = readSettingsFallback();
-                SqliteDatabase.upgradeToCurrentSchema(staged, demo, imported.settings(), backupKey);
-                stagedSnap = SqliteDatabase.readAndVerify(staged, workspaceKind(), backupKey);
+                SqliteDatabase.upgradeToCurrentSchema(readyToInstall, demo, imported.settings(), stagedKey);
             }
-
-            Path readyToInstall = staged;
-            if (!demo) {
-                if (backupKey == null) {
-                    // Legacy pre-encryption backup restored into v1.7+ Live workspace: convert to encrypted DB.
-                    SqliteDatabase.vacuumInto(staged, null, stagedTarget, targetKey);
-                    SqliteDatabase.readAndVerify(stagedTarget, workspaceKind(), targetKey);
-                    readyToInstall = stagedTarget;
-                } else if (!Arrays.equals(backupKey, targetKey)) {
-                    // Encrypted backup from another machine or pre-rotation key: rekey cleanly to active DEK.
-                    SqliteDatabase.rekeyDatabase(staged, backupKey, targetKey);
-                    SqliteDatabase.readAndVerify(staged, workspaceKind(), targetKey);
-                }
+            if (!demo && !Arrays.equals(stagedKey, targetKey)) {
+                SqliteDatabase.rekeyDatabase(readyToInstall, stagedKey, targetKey);
             }
+            SqliteDatabase.readAndVerify(readyToInstall, workspaceKind(), targetKey);
 
             boolean currentValid = false;
             Map<String, Integer> preservedSequences = Map.of();
@@ -647,6 +660,9 @@ public final class FileGymStore implements GymStore {
                     currentValid = false;
                 }
                 if (currentValid) {
+                    if (!demo && security == null && hasLiveAuthority(dbFile, inspectKey)) {
+                        throw new IOException("Restoring this workspace requires a signed-in Owner.");
+                    }
                     // Valid active DB: safety backup MUST succeed or restore aborts without modifying dbFile.
                     try {
                         writeBackupWithKey(BackupEntry.Kind.SAFETY, "safety", inspectKey);
@@ -659,7 +675,9 @@ public final class FileGymStore implements GymStore {
                     preserveCorruptDatabase(dbFile);
                 }
             }
+            if (security != null) security.preserve(readyToInstall, targetKey);
             SqliteDatabase.mergeReceiptHighWaterMarks(readyToInstall, preservedSequences, targetKey);
+            SqliteDatabase.readAndVerify(readyToInstall, workspaceKind(), targetKey);
 
             try {
                 Files.move(readyToInstall, dbFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -681,6 +699,16 @@ public final class FileGymStore implements GymStore {
             clearArray(backupKey);
             Files.deleteIfExists(staged);
             Files.deleteIfExists(stagedTarget);
+        }
+    }
+
+    private static boolean hasLiveAuthority(Path database, byte[] key) throws IOException {
+        try (var connection = SqliteDatabase.open(database, true, key); var statement = connection.createStatement()) {
+            if (statement.executeQuery("SELECT 1 FROM metadata WHERE key = 'live_owner_enrolled'").next()) return true;
+            if (!statement.executeQuery("SELECT 1 FROM sqlite_master WHERE name = 'operations_staff'").next()) return false;
+            return statement.executeQuery("SELECT 1 FROM operations_staff LIMIT 1").next();
+        } catch (java.sql.SQLException failure) {
+            throw new IOException("Could not verify the Live authentication state.", failure);
         }
     }
 
@@ -1237,7 +1265,7 @@ public final class FileGymStore implements GymStore {
         }
     }
 
-    private byte[] resolveBackupReadKey(Path backupFile, char[] credential) throws IOException {
+    private byte[] resolveBackupReadKey(Path backupFile, char[] credential, Path sourceEnvelope) throws IOException {
         if (demo || SqliteDatabase.isPlaintextSqliteFile(backupFile)) {
             return null;
         }
@@ -1254,6 +1282,8 @@ public final class FileGymStore implements GymStore {
         KeyEnvelope candidateEnv = null;
         if (Files.isRegularFile(siblingKey)) {
             candidateEnv = KeyEnvelope.load(siblingKey, "live");
+        } else if (sourceEnvelope != null && Files.isRegularFile(sourceEnvelope)) {
+            candidateEnv = KeyEnvelope.load(sourceEnvelope, "live");
         } else if (Files.isRegularFile(keyFile)) {
             candidateEnv = KeyEnvelope.load(keyFile, "live");
         }

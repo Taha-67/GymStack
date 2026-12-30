@@ -34,7 +34,8 @@ public final class GymService {
     private final GymStore store;
     private final Clock clock;
     private final Supplier<WorkspaceSettings> settingsSupplier;
-    private volatile AccessGuard accessGuard = scope -> {};
+    private volatile AccessGuard accessGuard;
+    private final boolean liveStore;
     private volatile GymData data;
 
     public GymService(GymStore store, Clock clock, GymData initial) throws IOException {
@@ -43,6 +44,10 @@ public final class GymService {
 
     public GymService(GymStore store, Clock clock, GymData initial, Supplier<WorkspaceSettings> settingsSupplier) throws IOException {
         this.store = store;
+        liveStore = store instanceof in.ironline.persistence.FileGymStore file && !file.isDemo();
+        this.accessGuard = scope -> {
+            if (liveStore) throw new GymException("An authenticated Live workspace session is required.");
+        };
         this.clock = clock;
         this.settingsSupplier = settingsSupplier == null ? () -> WorkspaceSettings.defaults(false) : settingsSupplier;
         GymData saved = store.load();
@@ -50,16 +55,85 @@ public final class GymService {
         data = saved == null ? initial : saved;
     }
 
-    public void setAccessGuard(AccessGuard accessGuard) {
-        this.accessGuard = accessGuard == null ? scope -> {} : accessGuard;
+    void setAccessGuard(AccessGuard accessGuard) {
+        if (liveProtected) throw new IllegalStateException("Live authorization cannot be replaced.");
+        this.accessGuard = java.util.Objects.requireNonNull(accessGuard);
     }
 
-    public GymData data() { return data; }
+    void requireOwnerAccess() throws GymException, IOException {
+        accessGuard.requireAccess(AccessScope.OWNER);
+    }
+
+    @FunctionalInterface
+    public interface LiveActor {
+        String username() throws GymException, IOException;
+    }
+
+    private volatile boolean liveProtected;
+    private LiveActor liveActor;
+
+    public synchronized void protectLive(AccessGuard accessGuard, LiveActor liveActor) {
+        if (liveProtected) throw new IllegalStateException("Live authorization is already configured.");
+        setAccessGuard(accessGuard);
+        this.liveActor = java.util.Objects.requireNonNull(liveActor);
+        liveProtected = true;
+    }
+
+    private String currentActor(String fallback) throws GymException, IOException {
+        return liveProtected ? liveActor.username() : fallback;
+    }
+
+    private void requireRead(AccessScope scope) {
+        if (!liveStore && !liveProtected) return;
+        try {
+            accessGuard.requireAccess(scope);
+        } catch (GymException | IOException denied) {
+            throw new IllegalStateException(denied.getMessage(), denied);
+        }
+    }
+
+    public GymData data() {
+        requireRead(AccessScope.OWNER);
+        return data;
+    }
+
+    public record Lookup(UUID id, String name) {}
+    public record Renewal(UUID id, String member, String plan, LocalDate end, Membership.Status status) {}
+    public record RenewalQueue(List<Renewal> renewals, List<Plan> plans) {}
+
+    public List<Lookup> attendanceMembers() {
+        requireRead(AccessScope.FRONT_DESK);
+        return data.members().stream().map(member -> new Lookup(member.id(), member.name()))
+                .sorted(java.util.Comparator.comparing(Lookup::name)).toList();
+    }
+
+    public List<Lookup> scheduleTrainers() {
+        requireRead(AccessScope.FRONT_DESK);
+        return data.trainers().stream().map(trainer -> new Lookup(trainer.id(), trainer.name())).toList();
+    }
+
+    public RenewalQueue renewalQueue() {
+        requireRead(AccessScope.FRONT_DESK);
+        GymData snapshot = data;
+        LocalDate date = today();
+        GymOverview overview = new GymOverview(snapshot, date);
+        var due = snapshot.members().stream().flatMap(member -> overview.terms(member.id()).stream().limit(1))
+                .filter(term -> !term.start().isAfter(date) && !term.end().isAfter(date.plusDays(30)))
+                .sorted(java.util.Comparator.comparing(Membership::end))
+                .map(term -> new Renewal(term.id(), overview.memberName(term), term.planName(), term.end(), overview.status(term)))
+                .toList();
+        return new RenewalQueue(due, snapshot.plans().stream().filter(Plan::offered).toList());
+    }
     public WorkspaceSettings settings() {
+        requireRead(AccessScope.OWNER);
+        return currentSettings();
+    }
+
+    private WorkspaceSettings currentSettings() {
         WorkspaceSettings current = settingsSupplier.get();
         return current == null ? WorkspaceSettings.defaults(false) : current;
     }
-    public LocalDate today() { return LocalDate.now(clock.withZone(settings().zoneId())); }
+    public LocalDate today() { return LocalDate.now(clock.withZone(currentSettings().zoneId())); }
 
     public void saveMember(String name, String phone, String email) throws GymException, IOException {
         saveMember(null, name, phone, email);
@@ -67,7 +141,7 @@ public final class GymService {
 
     public void saveMember(UUID id, String name, String phone, String email) throws GymException, IOException {
         String cleanName = required(name, "Name", 60);
-        Locale locale = settings().locale();
+        Locale locale = currentSettings().locale();
         String cleanPhone = PhoneNumbers.normalize(phone, locale);
         String cleanEmail = email == null ? "" : email.trim();
         if (!cleanEmail.isEmpty() && (cleanEmail.length() > 90
@@ -103,7 +177,7 @@ public final class GymService {
     public void saveTrainer(UUID id, String name, String phone, String specialty, int capacity)
             throws GymException, IOException {
         String cleanName = required(name, "Name", 60);
-        Locale locale = settings().locale();
+        Locale locale = currentSettings().locale();
         String cleanPhone = PhoneNumbers.normalize(phone, locale);
         String cleanSpecialty = required(specialty, "Specialty", 45);
         if (capacity < 1 || capacity > 100) throw new GymException("Trainer capacity must be between 1 and 100.");
@@ -158,7 +232,7 @@ public final class GymService {
 
     public void savePlan(UUID id, String name, Plan.Term term, BigDecimal fee, boolean offered)
             throws GymException, IOException {
-        savePlan(id, name, term, fee, offered, settings().currencyCode());
+        savePlan(id, name, term, fee, offered, currentSettings().currencyCode());
     }
 
     public void savePlan(UUID id, String name, Plan.Term term, BigDecimal fee, boolean offered, String currencyCode)
@@ -189,7 +263,7 @@ public final class GymService {
     public void startMembership(UUID memberId, UUID planId, LocalDate start, BigDecimal discount, String actor)
             throws GymException, IOException {
         change(discountScope(discount), draft ->
-                addTerm(draft, member(draft, memberId), plan(draft, planId), start, false, actor, discount));
+                addTerm(draft, member(draft, memberId), plan(draft, planId), start, false, currentActor(actor), discount));
     }
 
     public void renewMembership(UUID membershipId, UUID planId) throws GymException, IOException {
@@ -210,7 +284,7 @@ public final class GymService {
             if (!latest.id().equals(previous.id())) {
                 throw new GymException("Select this member’s latest membership to renew.");
             }
-            addTerm(draft, member, plan(draft, planId), renewalStart(latest, today()), true, actor, discount);
+            addTerm(draft, member, plan(draft, planId), renewalStart(latest, today()), true, currentActor(actor), discount);
         });
     }
 
@@ -307,7 +381,7 @@ public final class GymService {
             } catch (ArithmeticException invalid) {
                 throw new GymException("Enter a payment amount in valid units for " + membership.currencyCode() + ".");
             }
-            WorkspaceSettings currentSettings = settings();
+            WorkspaceSettings currentSettings = currentSettings();
             Map<String, Integer> highWater = store.receiptHighWaterMarks();
             String receiptNo = nextReceiptNumber(draft.payments, highWater, currentSettings, date);
             ReceiptSnapshot snapshot = ReceiptSnapshot.capture(currentSettings, member, membership);
@@ -326,7 +400,7 @@ public final class GymService {
                     .orElseThrow(() -> new GymException("Choose an original payment receipt."));
             if (kind == null) throw new GymException("Select refund or correction.");
             String explanation = required(reason, "Reason", 180);
-            String recordedBy = required(actor, "Owner", 100);
+            String recordedBy = required(currentActor(actor), "Owner", 100);
             LocalDate date = today();
             if (date.isBefore(original.paidOn())) throw new GymException("Check the workspace date before recording an adjustment.");
             BigDecimal prior = draft.payments.stream().filter(payment -> payment.adjustment() != null
@@ -336,7 +410,7 @@ public final class GymService {
             if (reduction.signum() <= 0 || reduction.compareTo(original.amount().add(prior)) > 0) {
                 throw new GymException("Enter a positive amount up to the remaining value of the original receipt.");
             }
-            WorkspaceSettings current = settings();
+            WorkspaceSettings current = currentSettings();
             String receipt = nextReceiptNumber(draft.payments, store.receiptHighWaterMarks(), current, date);
             Payment.Adjustment adjustment = new Payment.Adjustment(originalId, original.receiptNumber(),
                     kind, explanation, recordedBy);
@@ -360,11 +434,13 @@ public final class GymService {
 
     public synchronized void applyBatchChecked(BatchMutation mutation)
             throws GymException, IOException {
-        accessGuard.requireAccess(AccessScope.OWNER);
-        GymData next = mutation.apply(data);
-        if (next == null) throw new GymException("Import produced no updated workspace data.");
-        store.save(next);
-        data = next;
+        synchronized (store) {
+            accessGuard.requireAccess(AccessScope.OWNER);
+            GymData next = mutation.apply(data);
+            if (next == null) throw new GymException("Import produced no updated workspace data.");
+            store.save(next);
+            data = next;
+        }
     }
 
     public static String nextReceiptNumber(List<Payment> existing, WorkspaceSettings settings, LocalDate paidOn) {
@@ -402,11 +478,13 @@ public final class GymService {
 
     public synchronized void reset(GymData replacement) throws GymException, IOException {
         accessGuard.requireAccess(AccessScope.OWNER);
+        if (liveStore || liveProtected) throw new GymException("Live records cannot be reset.");
         store.reset(replacement);
         data = replacement;
     }
 
     public synchronized void reload() throws IOException {
+        requireRead(AccessScope.OWNER);
         GymData loaded = store.load();
         if (loaded == null) throw new IOException("No stored workspace data is available to reload.");
         data = loaded;
@@ -417,13 +495,15 @@ public final class GymService {
     }
 
     private synchronized void change(AccessScope scope, Change change) throws GymException, IOException {
-        accessGuard.requireAccess(scope);
-        Draft draft = new Draft(data);
-        change.apply(draft);
-        GymData next = new GymData(draft.members, draft.trainers, draft.plans,
-                draft.memberships, draft.payments, draft.activity);
-        store.save(next);
-        data = next;
+        synchronized (store) {
+            accessGuard.requireAccess(scope);
+            Draft draft = new Draft(data);
+            change.apply(draft);
+            GymData next = new GymData(draft.members, draft.trainers, draft.plans,
+                    draft.memberships, draft.payments, draft.activity);
+            store.save(next);
+            data = next;
+        }
     }
 
     private static Member member(Draft data, UUID id) throws GymException {

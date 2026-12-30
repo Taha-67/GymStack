@@ -6,6 +6,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -46,14 +47,20 @@ public final class OperationsStore {
         private final OperationsStore workspace;
         private final Staff staff;
         private final long issuedAt;
-        private long lastActiveAt;
-        private byte[] credentialSalt;
-        private boolean valid = true;
+        private volatile long lastActiveAt;
+        private volatile byte[] credentialSalt;
+        private final long credentialVersion;
+        private final long generation;
+        private final long authEpoch;
+        private volatile boolean valid = true;
 
-        private Session(OperationsStore workspace, Staff staff, byte[] credentialSalt, long now) {
+        private Session(OperationsStore workspace, Staff staff, byte[] credentialSalt, long credentialVersion, long authEpoch, long now) {
             this.workspace = workspace;
             this.staff = staff;
             this.credentialSalt = credentialSalt == null ? new byte[0] : credentialSalt.clone();
+            this.credentialVersion = credentialVersion;
+            this.generation = workspace.generation;
+            this.authEpoch = authEpoch;
             this.issuedAt = now;
             this.lastActiveAt = now;
         }
@@ -79,6 +86,7 @@ public final class OperationsStore {
     private final FileGymStore store;
     private final Clock clock;
     private final String kind;
+    private volatile long generation;
 
     public OperationsStore(FileGymStore store, Clock clock, boolean demo) {
         this.store = Objects.requireNonNull(store);
@@ -181,7 +189,7 @@ public final class OperationsStore {
             try (var query = command(connection, "SELECT * FROM operations_staff WHERE username = ? AND enabled = 1", username);
                  var row = query.executeQuery()) {
                 if (!row.next()) throw new GymException("This sample role is unavailable.");
-                return new Session(this, staff(row), row.getBytes("salt"), clock.millis());
+                return new Session(this, staff(row), row.getBytes("salt"), 0L, 0L, clock.millis());
             }
         });
     }
@@ -191,21 +199,53 @@ public final class OperationsStore {
     }
 
     public boolean needsOwner() throws IOException, GymException {
-        return read(connection -> !exists(connection, "SELECT 1 FROM operations_staff LIMIT 1"));
+        return read(this::needsOwner);
     }
 
-    public Session createOwner(String username, String name, char[] password) throws IOException, GymException {
+    private boolean needsOwner(Connection connection) throws SQLException, GymException {
+        boolean empty = !exists(connection, "SELECT 1 FROM operations_staff LIMIT 1");
+        if (kind.equals("demo")) return empty;
+        if (empty && !exists(connection, "SELECT 1 FROM metadata WHERE key = 'live_owner_enrolled'")) return true;
+        if (countActiveOwners(connection) == 0) {
+            throw new GymException("The Live workspace has no active Owner. Restore an authorized backup.");
+        }
+        return false;
+    }
+
+    Session createOwner(String username, String name, char[] password) throws IOException, GymException {
+        if (!kind.equals("demo")) throw new GymException("Use Live Owner enrollment.");
+        return write(connection -> createOwner(connection, username, name, password));
+    }
+
+    public record OwnerEnrollment(Session session, char[] recoveryCode) {}
+
+    public OwnerEnrollment enrollOwner(String username, String name, char[] password) throws IOException, GymException {
+        requireLiveRecovery();
         return write(connection -> {
-            if (exists(connection, "SELECT 1 FROM operations_staff LIMIT 1")) {
-                throw new GymException("An owner account already exists.");
-            }
-            Staff owner = addStaff(connection, username, name, Role.OWNER, null, password);
-            audit(connection, owner, "Owner account created", owner.name());
-            return new Session(this, owner, staffSalt(connection, owner.id()), clock.millis());
+            Session owner = createOwner(connection, username, name, password);
+            return new OwnerEnrollment(owner, replaceRecoveryCode(connection));
         });
     }
 
-    public synchronized Session signIn(String username, char[] password) throws IOException, GymException {
+    private Session createOwner(Connection connection, String username, String name, char[] password)
+        throws SQLException, GymException {
+        if (!needsOwner(connection)) {
+            throw new GymException("An owner account already exists.");
+        }
+        Staff owner = addStaff(connection, username, name, Role.OWNER, null, password);
+        if (!kind.equals("demo")) writeMetaLong(connection, "live_owner_enrolled", 1L);
+        audit(connection, owner, "Owner account created", owner.name());
+        return new Session(this, owner, staffSalt(connection, owner.id()), 0L, readMetaLong(connection, "auth_session_epoch"), clock.millis());
+    }
+
+    public Session signIn(String username, char[] password) throws IOException, GymException {
+        synchronized (store) {
+            return signInLocked(username, password);
+        }
+    }
+
+    private Session signInLocked(String username, char[] password) throws IOException, GymException {
+        if (!kind.equals("demo") && needsOwner()) throw new GymException("Set up the Live Owner account first.");
         long now = clock.millis();
         long[] state = read(connection -> new long[]{
                 readMetaLong(connection, "auth_failed_attempts"),
@@ -219,7 +259,7 @@ public final class OperationsStore {
         if (now < lockedUntil) throw new GymException("Wait before trying to sign in again.");
         if (password == null || password.length > 256) throw new GymException("Incorrect username or password.");
         String key = username == null ? "" : username.strip().toLowerCase(Locale.ROOT);
-        record Authenticated(Staff staff, byte[] salt) {}
+        record Authenticated(Staff staff, byte[] salt, long version, long epoch) {}
         Authenticated verified = read(connection -> {
             try (var query = command(connection, "SELECT * FROM operations_staff WHERE username = ?", key);
                  var row = query.executeQuery()) {
@@ -229,7 +269,8 @@ public final class OperationsStore {
                 int iterations = present ? row.getInt("iterations") : WORK_FACTOR;
                 boolean matches = MessageDigest.isEqual(expected, hash(password, salt, iterations));
                 return present && matches && row.getBoolean("enabled")
-                        ? new Authenticated(staff(row), salt)
+                        ? new Authenticated(staff(row), salt, credentialVersion(connection, row.getString("id")),
+                                readMetaLong(connection, "auth_session_epoch"))
                         : null;
             }
         });
@@ -251,7 +292,7 @@ public final class OperationsStore {
                 return null;
             });
         }
-        return new Session(this, verified.staff(), verified.salt(), now);
+        return new Session(this, verified.staff(), verified.salt(), verified.version(), verified.epoch(), now);
     }
 
     static long cooldownMillis(int failedAttempts) {
@@ -281,13 +322,19 @@ public final class OperationsStore {
     }
 
     public void signOut(Session session) {
-        if (session != null && session.workspace == this) session.valid = false;
+        synchronized (store) {
+            if (session != null && session.workspace == this) session.valid = false;
+        }
     }
 
     public List<Staff> staff(Session session) throws IOException, GymException {
         return read(connection -> {
             authorize(connection, session, Role.OWNER);
-            try (var query = command(connection, "SELECT * FROM operations_staff ORDER BY display_name, username");
+            try (var query = command(connection, """
+                    SELECT * FROM operations_staff s
+                    WHERE NOT EXISTS (SELECT 1 FROM metadata m WHERE m.key = 'archived_staff:' || s.id)
+                    ORDER BY display_name, username
+                    """);
                  var rows = query.executeQuery()) {
                 List<Staff> result = new ArrayList<>();
                 while (rows.next()) result.add(staff(rows));
@@ -315,7 +362,14 @@ public final class OperationsStore {
         if (currentPassword == null || currentPassword.length == 0 || currentPassword.length > 256) {
             throw new GymException("Enter your current password.");
         }
-        write(connection -> {
+        synchronized (store) {
+            sessionPasswordChanged(session, currentPassword, newPassword);
+        }
+    }
+
+    private void sessionPasswordChanged(Session session, char[] currentPassword, char[] newPassword)
+            throws IOException, GymException {
+        session.credentialSalt = write(connection -> {
             Staff actor = authorize(connection, session, Role.OWNER, Role.FRONT_DESK, Role.TRAINER);
             try (var query = command(connection,
                     "SELECT salt, password_hash, iterations FROM operations_staff WHERE id = ? AND enabled = 1",
@@ -333,9 +387,8 @@ public final class OperationsStore {
             execute(connection,
                     "UPDATE operations_staff SET salt = ?, password_hash = ?, iterations = ? WHERE id = ?",
                     nextSalt, hash(newPassword, nextSalt, WORK_FACTOR), WORK_FACTOR, actor.id());
-            session.credentialSalt = nextSalt.clone();
             audit(connection, actor, "Password changed", actor.username());
-            return null;
+            return nextSalt;
         });
     }
 
@@ -346,7 +399,8 @@ public final class OperationsStore {
             Staff actor = authorize(connection, ownerSession, Role.OWNER);
             try (var select = command(connection, "SELECT * FROM operations_staff WHERE id = ?", staffId);
                  var row = select.executeQuery()) {
-                if (!row.next() || Role.OWNER.name().equals(row.getString("role"))) {
+                if (!row.next() || Role.OWNER.name().equals(row.getString("role"))
+                        || exists(connection, "SELECT 1 FROM metadata WHERE key = ?", "archived_staff:" + staffId)) {
                     throw new GymException("Choose a staff account.");
                 }
                 Staff target = staff(row);
@@ -364,7 +418,13 @@ public final class OperationsStore {
     }
 
     public boolean isSessionValid(Session session) {
-        return session != null && session.workspace == this && session.valid && !session.isExpired(clock.millis());
+        if (session == null || session.workspace != this || session.generation != generation
+                || !session.valid || session.isExpired(clock.millis())) return false;
+        try {
+            return read(connection -> authorize(connection, session, false, Role.values()) != null);
+        } catch (IOException | GymException denied) {
+            return false;
+        }
     }
 
     public void setStaffEnabled(Session session, String id, boolean enabled) throws IOException, GymException {
@@ -372,7 +432,7 @@ public final class OperationsStore {
             Staff actor = authorize(connection, session, Role.OWNER);
             try (var select = command(connection, "SELECT * FROM operations_staff WHERE id = ?", id);
                  var row = select.executeQuery()) {
-                if (!row.next()) {
+                if (!row.next() || exists(connection, "SELECT 1 FROM metadata WHERE key = ?", "archived_staff:" + id)) {
                     throw new GymException("Choose a staff account.");
                 }
                 if (Role.OWNER.name().equals(row.getString("role"))) {
@@ -383,6 +443,7 @@ public final class OperationsStore {
                 }
                 Staff account = staff(row);
                 if (account.enabled() != enabled) {
+                    writeMetaLong(connection, "staff_auth_version:" + id, credentialVersion(connection, id) + 1);
                     execute(connection, "UPDATE operations_staff SET enabled = ? WHERE id = ?", enabled ? 1 : 0, id);
                     audit(connection, actor, enabled ? "Staff account enabled" : "Staff account disabled", account.name());
                 }
@@ -479,6 +540,8 @@ public final class OperationsStore {
         requireRange(start, end);
         return read(connection -> {
             Staff actor = authorize(connection, session, Role.OWNER, Role.FRONT_DESK, Role.TRAINER);
+            if (actor.role() == Role.TRAINER
+                    && !exists(connection, "SELECT 1 FROM trainers WHERE id = ?", actor.trainerId())) return List.of();
             String sql = """
                     SELECT id, trainer_name, starts_at, ends_at, availability FROM operations_schedule
                     WHERE starts_at < ? AND ends_at > ?
@@ -552,7 +615,6 @@ public final class OperationsStore {
     public void requireScope(Session session, boolean ownerOnly) throws IOException, GymException {
         if (kind.equals("demo")) return;
         read(connection -> {
-            if (!exists(connection, "SELECT 1 FROM operations_staff LIMIT 1")) return null;
             return authorize(connection, session, ownerOnly
                     ? new Role[]{Role.OWNER}
                     : new Role[]{Role.OWNER, Role.FRONT_DESK});
@@ -562,7 +624,6 @@ public final class OperationsStore {
     public void auditIfProtected(Session session, String event, String subject) throws IOException, GymException {
         if (kind.equals("demo")) return;
         write(connection -> {
-            if (!exists(connection, "SELECT 1 FROM operations_staff LIMIT 1")) return null;
             Staff actor = authorize(connection, session, Role.OWNER, Role.FRONT_DESK);
             audit(connection, actor, event, subject);
             return null;
@@ -610,7 +671,12 @@ public final class OperationsStore {
     }
 
     private Staff authorize(Connection connection, Session session, Role... allowed) throws SQLException, GymException {
-        if (session != null && session.workspace == this && session.valid) {
+        return authorize(connection, session, true, allowed);
+    }
+
+    private Staff authorize(Connection connection, Session session, boolean touch, Role... allowed)
+            throws SQLException, GymException {
+        if (session != null && session.workspace == this && session.generation == generation && session.valid) {
             long now = clock.millis();
             if (session.isExpired(now)) {
                 session.valid = false;
@@ -619,19 +685,278 @@ public final class OperationsStore {
             try (var query = command(connection, "SELECT * FROM operations_staff WHERE id = ? AND enabled = 1",
                     session.staff.id()); var row = query.executeQuery()) {
                 if (row.next()) {
-                    if (!Arrays.equals(session.credentialSalt, row.getBytes("salt"))) {
+                    if (!Arrays.equals(session.credentialSalt, row.getBytes("salt"))
+                            || session.credentialVersion != credentialVersion(connection, session.staff.id())
+                            || session.authEpoch != readMetaLong(connection, "auth_session_epoch")) {
                         session.valid = false;
                         throw new GymException("Your session is no longer valid. Sign in again.");
                     }
                     Staff account = staff(row);
                     if (List.of(allowed).contains(account.role())) {
-                        session.touch(now);
+                        if (touch) session.touch(now);
                         return account;
                     }
                 }
             }
         }
         throw new GymException("You do not have permission for this operation.");
+    }
+
+    private static long credentialVersion(Connection connection, String id) throws SQLException {
+        return readMetaLong(connection, "staff_auth_version:" + id);
+    }
+
+    public void markExistingOwnerEnrollment() throws IOException, GymException {
+        if (kind.equals("demo")) return;
+        write(connection -> {
+            if (!needsOwner(connection) && !exists(connection, "SELECT 1 FROM metadata WHERE key = 'live_owner_enrolled'")) {
+                writeMetaLong(connection, "live_owner_enrolled", 1L);
+            }
+            return null;
+        });
+    }
+
+    private static final String OWNER_RECOVERY = "owner_password_recovery";
+    private static final String RECOVERY_FAILURES = "owner_recovery_failures";
+    private static final String RECOVERY_LOCKOUT = "owner_recovery_locked_until";
+
+    public char[] regenerateOwnerRecoveryCode(Session session, char[] password) throws IOException, GymException {
+        requireLiveRecovery();
+        String username = read(connection -> authorize(connection, session, Role.OWNER).username());
+        Session reauthenticated = signIn(username, password);
+        try {
+            return write(connection -> {
+                Staff owner = authorize(connection, session, Role.OWNER);
+                Staff confirmed = authorize(connection, reauthenticated, Role.OWNER);
+                if (!owner.id().equals(confirmed.id())) throw new GymException("Sign in as the current Owner.");
+                char[] code = replaceRecoveryCode(connection);
+                audit(connection, owner, "Owner password recovery code replaced", owner.username());
+                return code;
+            });
+        } finally {
+            signOut(reauthenticated);
+        }
+    }
+
+    public char[] recoverOwnerPassword(char[] code, char[] newPassword) throws IOException, GymException {
+        requireLiveRecovery();
+        validatePassword(newPassword);
+        synchronized (store) {
+            return recoverOwnerPasswordLocked(code, newPassword);
+        }
+    }
+
+    private char[] recoverOwnerPasswordLocked(char[] code, char[] newPassword) throws IOException, GymException {
+        char[] replacement = write(connection -> {
+            long now = clock.millis();
+            long expires = Math.min(readMetaLong(connection, RECOVERY_LOCKOUT), now + MAX_LOCKOUT_MILLIS);
+            if (now < expires) throw new GymException("Wait before trying Owner password recovery again.");
+            if (!recoveryCodeMatches(connection, code) || countActiveOwners(connection) != 1) {
+                int failures = (int) Math.min(Integer.MAX_VALUE, Math.max(0, readMetaLong(connection, RECOVERY_FAILURES)) + 1);
+                writeMetaLong(connection, RECOVERY_FAILURES, failures);
+                long cooldown = cooldownMillis(failures);
+                writeMetaLong(connection, RECOVERY_LOCKOUT, cooldown == 0 ? 0 : now + cooldown);
+                return null;
+            }
+            Staff owner;
+            try (var lookup = command(connection, "SELECT * FROM operations_staff WHERE role = 'OWNER' AND enabled = 1");
+                 var row = lookup.executeQuery()) {
+                if (!row.next()) throw new GymException("Owner password recovery is unavailable.");
+                owner = staff(row);
+            }
+            byte[] salt = new byte[16];
+            RANDOM.nextBytes(salt);
+            execute(connection, "UPDATE operations_staff SET salt = ?, password_hash = ?, iterations = ? WHERE id = ?",
+                    salt, hash(newPassword, salt, WORK_FACTOR), WORK_FACTOR, owner.id());
+            writeMetaLong(connection, "staff_auth_version:" + owner.id(), credentialVersion(connection, owner.id()) + 1);
+            writeMetaLong(connection, "auth_failed_attempts", 0L);
+            writeMetaLong(connection, "auth_locked_until", 0L);
+            writeMetaLong(connection, "auth_session_epoch", readMetaLong(connection, "auth_session_epoch") + 1);
+            char[] next = replaceRecoveryCode(connection);
+            audit(connection, owner, "Owner password recovered", owner.username());
+            return next;
+        });
+        if (replacement == null) throw new GymException("Owner password recovery failed.");
+        generation++;
+        return replacement;
+    }
+
+    private void requireLiveRecovery() throws GymException {
+        if (kind.equals("demo")) throw new GymException("Owner password recovery is available only in Live.");
+        if (!store.isKeyUnlocked()) throw new GymException("Unlock Live storage before using Owner password recovery.");
+    }
+
+    private static char[] replaceRecoveryCode(Connection connection) throws SQLException {
+        byte[] random = new byte[32];
+        byte[] salt = new byte[16];
+        RANDOM.nextBytes(random);
+        RANDOM.nextBytes(salt);
+        byte[] encoded = java.util.Base64.getUrlEncoder().withoutPadding().encode(random);
+        char[] code = new char[encoded.length];
+        for (int i = 0; i < encoded.length; i++) code[i] = (char) encoded[i];
+        try {
+            var encoder = java.util.Base64.getEncoder();
+            String verifier = encoder.encodeToString(salt) + ":" + encoder.encodeToString(hash(code, salt, WORK_FACTOR));
+            execute(connection, """
+                    INSERT INTO metadata(key, value) VALUES (?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """, OWNER_RECOVERY, verifier);
+            writeMetaLong(connection, RECOVERY_FAILURES, 0L);
+            writeMetaLong(connection, RECOVERY_LOCKOUT, 0L);
+            return code;
+        } catch (SQLException | RuntimeException failure) {
+            Arrays.fill(code, '\0');
+            throw failure;
+        } finally {
+            Arrays.fill(random, (byte) 0);
+            Arrays.fill(encoded, (byte) 0);
+        }
+    }
+
+    private static boolean recoveryCodeMatches(Connection connection, char[] code) throws SQLException {
+        try (var lookup = command(connection, "SELECT value FROM metadata WHERE key = ?", OWNER_RECOVERY);
+             var row = lookup.executeQuery()) {
+            if (!row.next() || code == null || code.length != 43) return false;
+            String[] verifier = row.getString(1).split(":", -1);
+            if (verifier.length != 2) return false;
+            try {
+                var decoder = java.util.Base64.getDecoder();
+                byte[] salt = decoder.decode(verifier[0]);
+                byte[] expected = decoder.decode(verifier[1]);
+                return salt.length == 16 && expected.length == 32
+                        && MessageDigest.isEqual(expected, hash(code, salt, WORK_FACTOR));
+            } catch (IllegalArgumentException corrupt) {
+                return false;
+            }
+        }
+    }
+
+    public record RecoveredWorkspace(Path directory, char[] databaseRecoveryKey) {}
+
+    public static RecoveredWorkspace recoverLiveCopy(Path parent, Path source, Path sourceEnvelope, char[] backupCredential,
+                                                     char[] workspacePassphrase, String username, char[] ownerPassword,
+                                                     boolean allowLegacy) throws IOException, GymException {
+        Path destination = Files.createTempDirectory(parent, "GymStack-Recovered-");
+        var recovered = new FileGymStore(destination, false);
+        char[] key = null;
+        boolean completed = false;
+        try {
+            key = recovered.setupLiveWithPassphrase(workspacePassphrase);
+            var recoveryOperations = new OperationsStore(recovered, Clock.systemUTC(), false);
+            recovered.restoreBackup(source, backupCredential, sourceEnvelope,
+                    (staged, dek) -> recoveryOperations.verifyRecoveredOwner(staged, dek, username, ownerPassword, allowLegacy));
+            Files.writeString(destination.resolve("workspace.txt"), "live");
+            completed = true;
+            return new RecoveredWorkspace(destination, key);
+        } finally {
+            recovered.lockWorkspaceKey();
+            if (!completed) {
+                if (key != null) Arrays.fill(key, '\0');
+                try (var files = Files.walk(destination)) {
+                    for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
+                }
+            }
+        }
+    }
+
+    private void verifyRecoveredOwner(Path staged, byte[] key, String username, char[] password, boolean allowLegacy)
+            throws IOException {
+        try (var connection = SqliteDatabase.open(staged, false, key)) {
+            boolean enrolled = exists(connection, "SELECT 1 FROM metadata WHERE key = 'live_owner_enrolled'");
+            boolean hasStaff = exists(connection, "SELECT 1 FROM operations_staff LIMIT 1");
+            if (!enrolled && !hasStaff && allowLegacy) return;
+            try (var query = command(connection, """
+                    SELECT * FROM operations_staff WHERE username = ? AND role = 'OWNER' AND enabled = 1
+                    """, username.strip().toLowerCase(Locale.ROOT)); var row = query.executeQuery()) {
+                if (password == null || password.length > 256 || !row.next()
+                        || !MessageDigest.isEqual(row.getBytes("password_hash"),
+                        hash(password, row.getBytes("salt"), row.getInt("iterations")))) {
+                    throw new IOException("A valid Owner account from the backup is required to recover this copy.");
+                }
+                Staff owner = staff(row);
+                connection.setAutoCommit(false);
+                writeMetaLong(connection, "live_owner_enrolled", 1);
+                audit(connection, owner, "Backup recovered to a new workspace", "Live workspace");
+                connection.commit();
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Could not verify the recovered workspace's Owner.", failure);
+        }
+    }
+
+    public FileGymStore.WorkspaceState restoreLiveBackup(Session session, Path source, char[] credential)
+            throws IOException, GymException {
+        if (kind.equals("demo")) throw new GymException("Select a Live workspace.");
+        synchronized (store) {
+            Staff owner = read(connection -> authorize(connection, session, Role.OWNER));
+            var restored = store.restoreBackup(source, credential,
+                    (staged, key) -> preserveRestoreSecurity(staged, key, owner));
+            generation++;
+            signOut(session);
+            return restored;
+        }
+    }
+
+    private void preserveRestoreSecurity(Path staged, byte[] key, Staff owner) throws IOException {
+        try (var current = store.openDatabase(true); var target = SqliteDatabase.open(staged, false, key)) {
+            target.setAutoCommit(false);
+            try {
+                execute(target, "DELETE FROM metadata WHERE key IN (?, ?, ?, 'auth_failed_attempts', 'auth_locked_until', 'live_owner_enrolled', 'auth_session_epoch') OR key GLOB 'staff_auth_version:*' OR key GLOB 'archived_staff:*'",
+                        OWNER_RECOVERY, RECOVERY_FAILURES, RECOVERY_LOCKOUT);
+                try (var select = current.createStatement(); var rows = select.executeQuery("""
+                        SELECT key, value FROM metadata
+                        WHERE key IN ('owner_password_recovery', 'owner_recovery_failures', 'owner_recovery_locked_until',
+                                      'auth_failed_attempts', 'auth_locked_until', 'live_owner_enrolled')
+                           OR key GLOB 'staff_auth_version:*' OR key GLOB 'archived_staff:*'
+                        """)) {
+                    while (rows.next()) execute(target, "INSERT INTO metadata(key, value) VALUES (?, ?)",
+                            rows.getString(1), rows.getString(2));
+                }
+                // Preserve visit foreign keys without allowing a backup-only identity to authenticate.
+                try (var select = target.createStatement();
+                     var rows = select.executeQuery("SELECT id FROM operations_staff")) {
+                    var ids = new ArrayList<String>();
+                    while (rows.next()) ids.add(rows.getString(1));
+                    for (String id : ids) {
+                        execute(target, "UPDATE operations_staff SET username = ?, enabled = 0, salt = randomblob(16), password_hash = randomblob(32) WHERE id = ?",
+                                "~archived-" + id, id);
+                        writeMetaLong(target, "archived_staff:" + id, 1);
+                    }
+                }
+                try (var select = current.createStatement(); var rows = select.executeQuery("SELECT * FROM operations_staff")) {
+                    while (rows.next()) {
+                        String id = rows.getString("id");
+                        if (!exists(current, "SELECT 1 FROM metadata WHERE key = ?", "archived_staff:" + id)) {
+                            execute(target, "DELETE FROM metadata WHERE key = ?", "archived_staff:" + id);
+                        }
+                        execute(target, """
+                                INSERT INTO operations_staff(id, username, display_name, role, trainer_id, salt, password_hash, iterations, enabled)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT(id) DO UPDATE SET username=excluded.username, display_name=excluded.display_name,
+                                  role=excluded.role, trainer_id=excluded.trainer_id, salt=excluded.salt,
+                                  password_hash=excluded.password_hash, iterations=excluded.iterations, enabled=excluded.enabled
+                                """, id, rows.getString("username"), rows.getString("display_name"), rows.getString("role"),
+                                rows.getString("trainer_id"), rows.getBytes("salt"), rows.getBytes("password_hash"),
+                                rows.getInt("iterations"), rows.getInt("enabled"));
+                    }
+                }
+                execute(target, "DELETE FROM operations_audit");
+                try (var select = current.createStatement();
+                     var rows = select.executeQuery("SELECT seq, occurred_at, actor, action, subject FROM operations_audit")) {
+                    while (rows.next()) execute(target, "INSERT INTO operations_audit(seq, occurred_at, actor, action, subject) VALUES (?, ?, ?, ?, ?)",
+                            rows.getLong(1), rows.getLong(2), rows.getString(3), rows.getString(4), rows.getString(5));
+                }
+                writeMetaLong(target, "live_owner_enrolled", 1);
+                writeMetaLong(target, "auth_session_epoch", readMetaLong(current, "auth_session_epoch") + 1);
+                audit(target, owner, "Backup restored", "Live workspace");
+                target.commit();
+            } catch (SQLException | RuntimeException failure) {
+                SqliteDatabase.rollbackQuietly(target);
+                throw failure;
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Could not preserve Live credentials and audit history. The restore was stopped.", failure);
+        }
     }
 
     private static byte[] staffSalt(Connection connection, String id) throws SQLException {

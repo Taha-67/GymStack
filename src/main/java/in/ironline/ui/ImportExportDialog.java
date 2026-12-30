@@ -31,6 +31,12 @@ final class ImportExportDialog {
     private ImportExportDialog() {}
 
     static void openImport(GymApp app, Shell shell, EntityKind initialKind) {
+        try {
+            app.requireOwnerOperation();
+        } catch (IOException | in.ironline.model.GymException denied) {
+            shell.notice(denied.getMessage(), true);
+            return;
+        }
         if (app.liveLocked()) return;
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(app.stage());

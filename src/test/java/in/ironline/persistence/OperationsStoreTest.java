@@ -145,7 +145,7 @@ class OperationsStoreTest {
         char[] rotated = "rotated passphrase".toCharArray();
         char[] reset = "reset desk passphrase".toCharArray();
         try {
-            var owner = operations.createOwner("owner", "Sample owner", initial);
+            var owner = operations.enrollOwner("owner", "Sample owner", initial).session();
             operations.addStaff(owner, "desk", "Sample desk", OperationsStore.Role.FRONT_DESK, null, initial);
             var desk = operations.signIn("desk", initial);
             var deskConcurrent = operations.signIn("desk", initial);
@@ -202,7 +202,7 @@ class OperationsStoreTest {
         char[] wrongPass = "wrong-passphrase-123".toCharArray();
         try {
             var ops1 = new OperationsStore(live, mutableClock, false);
-            ops1.createOwner("owner", "Owner", validPass);
+            ops1.enrollOwner("owner", "Owner", validPass).session();
 
             for (int i = 0; i < 5; i++) {
                 assertThrows(GymException.class, () -> ops1.signIn("owner", wrongPass));
@@ -230,5 +230,114 @@ class OperationsStoreTest {
             Arrays.fill(validPass, '\0');
             Arrays.fill(wrongPass, '\0');
         }
+    }
+
+    @Test
+    void ownerRecoveryIsSeparateSingleUseAndRateLimitedAcrossReopen() throws Exception {
+        var live = TestWorkspaces.live(temp.resolve("owner-recovery"));
+        live.save(new GymData());
+        char[] original = "original-owner-password".toCharArray();
+        char[] replacement = "replacement-owner-password".toCharArray();
+        var now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return now.get(); }
+        };
+        var ops = new OperationsStore(live, mutableClock, false);
+        assertThrows(GymException.class, () -> ops.requireScope(null, false));
+        assertThrows(GymException.class, () -> ops.auditIfProtected(null, "edit", "record"));
+        var owner = ops.enrollOwner("owner", "Owner", original);
+        assertTrue(ops.isSessionValid(owner.session()));
+        assertThrows(GymException.class, () -> ops.enrollOwner("second", "Second Owner", original));
+        try (var connection = live.openDatabase(true); var select = connection.createStatement();
+             var row = select.executeQuery("SELECT value FROM metadata WHERE key = 'owner_password_recovery'")) {
+            assertTrue(row.next());
+            assertFalse(row.getString(1).contains(new String(owner.recoveryCode())));
+        }
+        assertThrows(GymException.class, () -> ops.regenerateOwnerRecoveryCode(owner.session(), replacement));
+        for (int attempt = 0; attempt < 5; attempt++) {
+            assertThrows(GymException.class, () -> ops.recoverOwnerPassword(new char[43], replacement));
+        }
+        var reopened = new OperationsStore(live, mutableClock, false);
+        ops.addStaff(owner.session(), "recovery.desk", "Desk", OperationsStore.Role.FRONT_DESK, null, original);
+        var desk = ops.signIn("recovery.desk", original);
+        var cooldown = assertThrows(GymException.class,
+                () -> reopened.recoverOwnerPassword(owner.recoveryCode(), replacement));
+        assertTrue(cooldown.getMessage().contains("Wait"));
+        now.set(NOW.plusSeconds(31));
+        char[] next = reopened.recoverOwnerPassword(owner.recoveryCode(), replacement);
+        assertFalse(Arrays.equals(owner.recoveryCode(), next));
+        assertFalse(ops.isSessionValid(owner.session()));
+        assertFalse(ops.isSessionValid(desk));
+        assertThrows(GymException.class, () -> reopened.signIn("owner", original));
+        assertThrows(GymException.class, () -> reopened.recoverOwnerPassword(owner.recoveryCode(), original));
+        var signedIn = reopened.signIn("owner", replacement);
+        assertTrue(reopened.activity(signedIn, NOW.minusSeconds(1), now.get().plusSeconds(1)).stream()
+                .anyMatch(entry -> entry.action().equals("Owner password recovered")));
+        char[] regenerated = reopened.regenerateOwnerRecoveryCode(signedIn, replacement);
+        assertFalse(Arrays.equals(next, regenerated));
+        assertThrows(GymException.class, () -> reopened.recoverOwnerPassword(next, original));
+        live.lockWorkspaceKey();
+        assertThrows(GymException.class, () -> reopened.recoverOwnerPassword(regenerated, original));
+    }
+
+    @Test
+    void liveRestorePreservesCurrentOwnerPasswordRecoveryAndStaffRevocation() throws Exception {
+        var live = TestWorkspaces.live(temp.resolve("restore-security"));
+        live.save(new GymData());
+        var ops = new OperationsStore(live, CLOCK, false);
+        char[] original = "original-owner-password".toCharArray();
+        char[] replacement = "replacement-owner-password".toCharArray();
+        var owner = ops.enrollOwner("owner", "Owner", original);
+        ops.addStaff(owner.session(), "desk", "Desk", OperationsStore.Role.FRONT_DESK, null, original);
+        var desk = ops.signIn("desk", original);
+        var backup = live.createBackup(BackupEntry.Kind.MANUAL);
+        ops.setStaffEnabled(owner.session(), desk.staff().id(), false);
+        ops.setStaffEnabled(owner.session(), desk.staff().id(), true);
+        assertFalse(ops.isSessionValid(desk));
+        ops.setStaffEnabled(owner.session(), desk.staff().id(), false);
+        char[] currentCode = ops.recoverOwnerPassword(owner.recoveryCode(), replacement);
+        var current = ops.signIn("owner", replacement);
+        assertThrows(java.io.IOException.class, () -> live.restoreBackup(backup.file()));
+        ops.restoreLiveBackup(current, backup.file(), null);
+        assertFalse(ops.isSessionValid(current));
+        assertThrows(GymException.class, () -> ops.signIn("owner", original));
+        assertThrows(GymException.class, () -> ops.signIn("desk", original));
+        assertThrows(GymException.class, () -> ops.recoverOwnerPassword(owner.recoveryCode(), original));
+        assertNotNull(ops.recoverOwnerPassword(currentCode, original));
+    }
+
+    @Test
+    void encryptedDisasterRecoveryCopiesOnlyAfterBackupOwnerAuthentication() throws Exception {
+        var live = new FileGymStore(temp.resolve("original"), false);
+        char[] originalPassphrase = "synthetic original workspace passphrase".toCharArray();
+        Arrays.fill(live.setupLiveWithPassphrase(originalPassphrase), '\0');
+        live.save(DemoData.create(LocalDate.of(2026, 12, 13)));
+        var ops = new OperationsStore(live, CLOCK, false);
+        char[] password = "synthetic owner password".toCharArray();
+        var owner = ops.enrollOwner("owner", "Owner", password);
+        char[] exportCredential = "synthetic export passphrase".toCharArray();
+        Path exported = live.exportBackupCopy(temp.resolve("portable.db"), exportCredential).file();
+        Path parent = java.nio.file.Files.createDirectory(temp.resolve("copies"));
+        char[] newWorkspacePassphrase = "synthetic recovered workspace passphrase".toCharArray();
+        assertThrows(java.io.IOException.class, () -> OperationsStore.recoverLiveCopy(parent, exported, null, exportCredential,
+                newWorkspacePassphrase, "owner", "invalid owner password".toCharArray(), true));
+        try (var children = java.nio.file.Files.list(parent)) {
+            assertEquals(0, children.count());
+        }
+        var result = OperationsStore.recoverLiveCopy(parent, exported, null, exportCredential,
+                newWorkspacePassphrase, "owner", password, false);
+        var copy = new FileGymStore(result.directory(), false);
+        assertFalse(SqliteDatabase.isPlaintextSqliteFile(copy.databaseFile()));
+        copy.unlockWithPassphrase(newWorkspacePassphrase);
+        var copyOps = new OperationsStore(copy, CLOCK, false);
+        assertNotNull(copyOps.signIn("owner", password));
+        assertTrue(SqliteDatabase.equivalent(live.load(), copy.load()));
+        assertTrue(ops.isSessionValid(owner.session()));
+        Path local = live.createBackup(BackupEntry.Kind.MANUAL).file();
+        var localCopy = OperationsStore.recoverLiveCopy(parent, local, live.keyEnvelopeFile(),
+                originalPassphrase, newWorkspacePassphrase, "owner", password, false);
+        assertFalse(SqliteDatabase.isPlaintextSqliteFile(new FileGymStore(localCopy.directory(), false).databaseFile()));
     }
 }

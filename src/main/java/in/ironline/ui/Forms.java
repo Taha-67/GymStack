@@ -987,10 +987,11 @@ final class Forms {
                 ev.consume();
                 char[] candidate = rk.getText() == null ? new char[0] : rk.getText().toCharArray();
                 try {
+                    app.requireOwnerOperation();
                     boolean valid = store.verifyRecoveryKey(candidate);
                     feedback.getStyleClass().setAll(valid ? "muted" : "form-error");
                     feedback.setText(valid ? "Recovery Key verified cleanly." : "Recovery Key does not match live-key.enc.");
-                } catch (IOException ex) {
+                } catch (IOException | GymException ex) {
                     feedback.getStyleClass().setAll("form-error");
                     feedback.setText(ex.getMessage());
                 } finally {
@@ -1316,6 +1317,75 @@ final class Forms {
         pane.setContent(boundedBody(app, content));
         dialog.initModality(javafx.stage.Modality.APPLICATION_MODAL);
         dialog.setOnHidden(event -> display.clear());
+        dialog.show();
+    }
+
+    static void recoverLiveCopy(GymApp app) {
+        FileChooser sourceChooser = new FileChooser();
+        sourceChooser.setTitle("Choose a Live backup");
+        sourceChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("GymStack backups (*.db)", "*.db"));
+        File source = sourceChooser.showOpenDialog(app.stage());
+        if (source == null) return;
+        var directoryChooser = new javafx.stage.DirectoryChooser();
+        directoryChooser.setTitle("Choose where to create a separate recovered workspace");
+        File parent = directoryChooser.showDialog(app.stage());
+        if (parent == null) return;
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.initOwner(app.stage());
+        dialog.setTitle("Recover Live backup to a new workspace");
+        PasswordField backupKey = new PasswordField();
+        backupKey.setPromptText("Backup Recovery Key or passphrase");
+        PasswordField workspacePassphrase = new PasswordField();
+        workspacePassphrase.setPromptText("New workspace passphrase");
+        PasswordField confirmation = new PasswordField();
+        confirmation.setPromptText("Confirm new workspace passphrase");
+        TextField username = Ui.field("", "Owner username from the backup");
+        PasswordField ownerPassword = new PasswordField();
+        ownerPassword.setPromptText("Owner password from the backup");
+        CheckBox legacy = new CheckBox("This backup predates Owner enrollment");
+        Label error = Ui.wrapped("", "form-error");
+        var pane = dialog.getDialogPane();
+        app.applyAppearance(pane.getStylesheets());
+        pane.setContent(new VBox(10, Ui.wrapped("The original workspace and backup stay in place. "
+                + "Use the Owner credentials from the backup if it has staff accounts.", "muted"),
+                backupKey, workspacePassphrase, confirmation, username, ownerPassword, legacy, error));
+        pane.getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
+        pane.lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            event.consume();
+            if (!workspacePassphrase.getText().equals(confirmation.getText())) {
+                error.setText("The passphrases do not match.");
+                return;
+            }
+            char[] backup = backupKey.getText().toCharArray();
+            char[] passphrase = workspacePassphrase.getText().toCharArray();
+            char[] password = ownerPassword.getText().toCharArray();
+            String login = username.getText();
+            boolean legacySelected = legacy.isSelected();
+            backupKey.clear();
+            workspacePassphrase.clear();
+            confirmation.clear();
+            ownerPassword.clear();
+            pane.setDisable(true);
+            app.run(() -> {
+                try {
+                    var sourceEnvelope = new FileGymStore(app.dataDirectory(), false).keyEnvelopeFile();
+                    return in.ironline.persistence.OperationsStore.recoverLiveCopy(parent.toPath(), source.toPath(),
+                            sourceEnvelope, backup, passphrase, login, password, legacySelected);
+                } finally {
+                    Arrays.fill(backup, '\0');
+                    Arrays.fill(passphrase, '\0');
+                    Arrays.fill(password, '\0');
+                }
+            }, recovered -> {
+                dialog.close();
+                showGeneratedRecoveryKeyDialog(app, "Save the recovered workspace Recovery Key",
+                        "The encrypted copy is in " + recovered.directory() + ". Start GymStack with that folder as its data directory.",
+                        recovered.databaseRecoveryKey());
+            }, failure -> {
+                pane.setDisable(false);
+                error.setText(failure);
+            });
+        });
         dialog.show();
     }
 

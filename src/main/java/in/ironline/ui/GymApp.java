@@ -63,6 +63,8 @@ public final class GymApp extends Application {
     private volatile WorkspaceSettings settings = WorkspaceSettings.defaults(true);
     private boolean demo;
     private boolean liveLocked;
+    private boolean ownerSetup;
+    private javafx.animation.Timeline sessionWatch;
     private volatile in.ironline.persistence.OperationsStore.Session activeSession;
     private javafx.scene.layout.BorderPane restrictedOperations;
     private boolean busy;
@@ -110,6 +112,12 @@ public final class GymApp extends Application {
         placement.show();
         applyAppearance(scene.getStylesheets());
         WindowsCaption.style(stage.getTitle());
+        sessionWatch = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+                javafx.util.Duration.seconds(5), event -> {
+                    if (!busy && !demo && activeSession != null && !operations.isSessionValid(activeSession)) lockLive();
+                }));
+        sessionWatch.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        sessionWatch.play();
         load();
     }
 
@@ -130,24 +138,35 @@ public final class GymApp extends Application {
     }
 
     private void load() {
+        load(false);
+    }
+
+    private void load(boolean showStaffCredentials) {
         Path marker = directory.resolve("workspace.txt");
         boolean[] startingDemoRef = {true};
         runRaw(() -> {
             if (lock == null) lock = FileGymStore.lockDirectory(directory);
             boolean startingDemo = !Files.exists(marker) || !"live".equals(Files.readString(marker).strip());
             startingDemoRef[0] = startingDemo;
+            if (!startingDemo) {
+                var live = new FileGymStore(directory, false);
+                if (!Files.exists(live.databaseFile()) && !Files.exists(live.legacyFile())) {
+                    throw new IOException("The selected Live database is missing. Recover a separate copy from a verified backup.");
+                }
+            }
             return open(startingDemo);
         }, workspace -> {
             use(workspace);
             shell = new Shell(this);
             renderWorkspace();
             showPendingRecoveryKeyIfPresent();
+            if (showStaffCredentials && !demo) shell.openOperations();
             if (workspace.settingsUnreadable()) shell.notice("Workspace settings could not be read. Defaults are in use.", true);
             else if (workspace.backupWarning() != null) shell.notice(workspace.backupWarning(), true);
         }, failure -> {
             if (failure instanceof FileGymStore.WorkspaceKeyRequiredException keyReq) {
                 Forms.workspaceKeyDialog(this, startingDemoRef[0], keyReq, () -> {
-                    load();
+                    load(showStaffCredentials);
                 }, this::switchToDemoFromError, msg -> startupError(msg, startingDemoRef[0]));
             } else {
                 String msg = failure.getMessage() == null ? "The operation could not finish." : failure.getMessage();
@@ -158,9 +177,11 @@ public final class GymApp extends Application {
 
     private void startupError(String message, boolean startingDemo) {
         HBox buttons = Ui.row(10,
-                Ui.button("Try again", null, "primary", this::load),
-                Ui.button("Restore backup…", null, "secondary", () -> Forms.startupRestoreDialog(this, startingDemo)));
+                Ui.button("Try again", null, "primary", this::load));
+        if (startingDemo) buttons.getChildren().add(Ui.button("Restore backup…", null, "secondary",
+                () -> Forms.startupRestoreDialog(this, true)));
         if (!startingDemo) {
+            buttons.getChildren().add(Ui.button("Recover a Live copy…", null, "secondary", () -> Forms.recoverLiveCopy(this)));
             buttons.getChildren().add(Ui.button("Open Demo workspace", null, "secondary", this::switchToDemoFromError));
         }
         buttons.getChildren().add(Ui.button("Close", null, "", Platform::exit));
@@ -213,23 +234,29 @@ public final class GymApp extends Application {
             backupWarning = backupWarning == null ? backupMsg : backupWarning + " · " + backupMsg;
         }
         var operations = new in.ironline.persistence.OperationsStore(nextStore, clock, demo);
-        boolean protectedLive = !demo && !operations.needsOwner();
-        return new Workspace(demo, nextStore, service, activeRef, settingsFallbackWarning, backupWarning, protectedLive);
+        boolean setup = !demo && operations.needsOwner();
+        if (!demo && !setup) operations.markExistingOwnerEnrollment();
+        return new Workspace(demo, nextStore, service, activeRef, settingsFallbackWarning, backupWarning, setup);
     }
 
     private void use(Workspace workspace) {
+        if (operations != null) operations.signOut(activeSession);
         if (this.store != null && this.store != workspace.store()) {
             this.store.lockWorkspaceKey();
         }
         demo = workspace.demo();
-        liveLocked = workspace.protectedLive();
+        liveLocked = !demo;
+        ownerSetup = workspace.ownerSetup();
         activeSession = null;
         store = workspace.store();
         operations = new in.ironline.persistence.OperationsStore(store, clock, demo);
         service = workspace.service();
-        service.setAccessGuard(scope -> {
-            if (!demo) operations.requireScope(activeSession, scope == GymService.AccessScope.OWNER);
-        });
+        if (!demo) {
+            var workspaceOperations = operations;
+            service.protectLive(scope -> workspaceOperations.requireScope(
+                    activeSession, scope == GymService.AccessScope.OWNER),
+                    () -> workspaceOperations.renewalActor(activeSession));
+        }
         activeSettingsRef = workspace.settingsRef();
         settings = activeSettingsRef.get();
         Formats.configure(settings);
@@ -242,8 +269,23 @@ public final class GymApp extends Application {
         return directory.resolve(demo ? "demo-settings.properties" : "live-settings.properties");
     }
 
-    WorkspaceSettings settings() { return settings; }
-    FileGymStore store() { return store; }
+    WorkspaceSettings settings() { return service.settings(); }
+
+    ZoneId workspaceZone() {
+        if (!demo && !operations.isSessionValid(activeSession)) {
+            throw new IllegalStateException("Sign in to access the Live workspace time zone.");
+        }
+        return settings.zoneId();
+    }
+
+    FileGymStore store() {
+        try {
+            requireOwnerOperation();
+        } catch (IOException | in.ironline.model.GymException denied) {
+            throw new IllegalStateException(denied.getMessage(), denied);
+        }
+        return store;
+    }
 
     void saveSettings(WorkspaceSettings updated) throws IOException, in.ironline.model.GymException {
         if (!demo) operations.requireScope(activeSession, true);
@@ -271,8 +313,10 @@ public final class GymApp extends Application {
 
     void restoreWorkspaceBackup(Path source, char[] backupCredential) throws IOException, in.ironline.model.GymException {
         if (!demo) operations.requireScope(activeSession, true);
-        FileGymStore.WorkspaceState restored = store.restoreBackup(source, backupCredential);
-        service.reload();
+        FileGymStore.WorkspaceState restored = demo
+                ? store.restoreBackup(source, backupCredential)
+                : operations.restoreLiveBackup(activeSession, source, backupCredential);
+        if (demo) service.reload();
         if (restored.settings() != null) {
             settings = restored.settings();
             activeSettingsRef.set(settings);
@@ -284,10 +328,7 @@ public final class GymApp extends Application {
         } catch (IOException backupFailure) {
             backupWarning = "Automatic backup warning: " + backupFailure.getMessage();
         }
-        if (!demo && !operations.needsOwner()) {
-            auditProtected("Backup restored", source.getFileName().toString());
-            Platform.runLater(this::lockLive);
-        }
+        if (!demo) Platform.runLater(this::lockLive);
         String nonFatalWarning = restored.statusWarning() != null ? restored.statusWarning() : backupWarning;
         if (nonFatalWarning != null) {
             Platform.runLater(() -> {
@@ -309,6 +350,11 @@ public final class GymApp extends Application {
 
     void restoreStartupBackup(boolean targetDemo, Path source, char[] backupCredential,
                               Runnable onSuccess, Consumer<String> onFailure) {
+        if (!targetDemo) {
+            if (backupCredential != null) java.util.Arrays.fill(backupCredential, '\0');
+            onFailure.accept("Live backup replacement requires an authenticated workspace Owner.");
+            return;
+        }
         run(() -> {
             if (lock == null) lock = FileGymStore.lockDirectory(directory);
             FileGymStore recovery = new FileGymStore(directory, targetDemo);
@@ -351,11 +397,12 @@ public final class GymApp extends Application {
             else if (next.backupWarning() != null) shell.notice(next.backupWarning(), true);
         }, failure -> {
             if (!target && failure instanceof FileGymStore.WorkspaceKeyRequiredException keyReq) {
-                Forms.workspaceKeyDialog(this, false, keyReq, this::switchWorkspace, null, msg -> shell.notice(msg, true));
+                Forms.workspaceKeyDialog(this, false, keyReq, this::switchWorkspace, null, msg -> startupError(msg, false));
                 return;
             }
             String message = failure.getMessage() == null ? "The operation could not finish." : failure.getMessage();
-            if (liveLocked) renderLockedWorkspace(message);
+            if (!target) startupError(message, false);
+            else if (liveLocked) renderLockedWorkspace(message);
             else shell.notice(message, true);
         });
     }
@@ -400,16 +447,25 @@ public final class GymApp extends Application {
         }
     }
 
+    in.ironline.persistence.OperationsStore.Session activeSession() { return activeSession; }
+
     void setActiveSession(in.ironline.persistence.OperationsStore.Session session) {
+        if (activeSession != session) operations.signOut(activeSession);
         activeSession = session;
+        if (session != null && !demo) ownerSetup = false;
     }
 
     void lockLive() {
         if (demo) return;
         auditProtected("Workspace locked", "Live workspace");
         liveLocked = true;
-        activeSession = null;
+        setActiveSession(null);
         shell.closeOperations();
+        for (var window : java.util.List.copyOf(javafx.stage.Window.getWindows())) {
+            if (window != stage) window.hide();
+        }
+        store.lockWorkspaceKey();
+        shell = new Shell(this);
         renderLockedWorkspace("");
     }
 
@@ -460,12 +516,21 @@ public final class GymApp extends Application {
     private void renderLockedWorkspace(String message) {
         detachRestrictedOperations();
         VBox page = new VBox(14, Glyph.mark(42), Ui.label("Live workspace locked", "page-title"),
-                Ui.wrapped("Sign in to use the operations permitted for your staff account.", "muted"),
-                Ui.row(10, Ui.button("Staff sign-in", null, "primary", shell::openOperations),
+                Ui.wrapped(ownerSetup ? "Create the first Owner account to use Live."
+                        : "Sign in to use the operations permitted for your staff account.", "muted"),
+                Ui.row(10, Ui.button(ownerSetup ? "Set up Owner" : "Staff sign-in", null, "primary", this::openLiveCredentials),
                         Ui.button("Open Demo workspace", null, "secondary", this::switchWorkspace)));
         page.getStyleClass().add("startup-error");
         if (!message.isBlank()) page.getChildren().add(Ui.wrapped(message, "form-error"));
         scene.setRoot(page);
+    }
+
+    private void openLiveCredentials() {
+        if (store.isKeyUnlocked()) {
+            shell.openOperations();
+            return;
+        }
+        load(true);
     }
 
     private void writeWorkspaceMarker(boolean targetDemo) throws IOException {
@@ -517,6 +582,8 @@ public final class GymApp extends Application {
 
     @Override
     public void stop() throws Exception {
+        if (sessionWatch != null) sessionWatch.stop();
+        if (operations != null) operations.signOut(activeSession);
         if (pendingUnlockedLiveStore != null) pendingUnlockedLiveStore.lockWorkspaceKey();
         if (store != null) store.lockWorkspaceKey();
         worker.shutdown();
@@ -525,5 +592,5 @@ public final class GymApp extends Application {
 
     private record Workspace(boolean demo, FileGymStore store, GymService service,
                              java.util.concurrent.atomic.AtomicReference<WorkspaceSettings> settingsRef,
-                             boolean settingsUnreadable, String backupWarning, boolean protectedLive) {}
+                             boolean settingsUnreadable, String backupWarning, boolean ownerSetup) {}
 }

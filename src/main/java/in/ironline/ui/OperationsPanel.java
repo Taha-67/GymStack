@@ -1,15 +1,12 @@
 package in.ironline.ui;
 
 import in.ironline.model.GymException;
-import in.ironline.model.Member;
-import in.ironline.model.Membership;
 import in.ironline.model.Plan;
 import in.ironline.model.Trainer;
 import in.ironline.persistence.OperationsStore;
 import in.ironline.persistence.OperationsStore.*;
 import in.ironline.service.CsvCodec;
 import in.ironline.service.Formats;
-import in.ironline.service.GymOverview;
 import in.ironline.service.GymService;
 import javafx.scene.Node;
 import javafx.scene.control.*;
@@ -25,7 +22,6 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -77,14 +73,16 @@ final class OperationsPanel {
         if (app.demo()) {
             run(() -> { store.initializeDemo(shell.today(), zone()); return null; }, ignored -> demoAccounts());
         } else {
-            run(store::needsOwner, this::credentials);
+            session = app.activeSession();
+            if (session == null) run(store::needsOwner, this::credentials);
+            else select(session.staff().role() == Role.TRAINER ? View.SCHEDULE : View.ATTENDANCE);
         }
         return page;
     }
 
     void close() {
         active = false;
-        store.signOut(session);
+        if (app.demo()) store.signOut(session);
         session = null;
     }
 
@@ -114,16 +112,22 @@ final class OperationsPanel {
             password.clear();
             run(() -> {
                 try {
-                    return setup ? store.createOwner(login, name, secret) : store.signIn(login, secret);
+                    return setup ? store.enrollOwner(login, name, secret)
+                            : new OwnerEnrollment(store.signIn(login, secret), null);
                 } finally {
                     Arrays.fill(secret, '\0');
                 }
-            }, this::signedIn);
+            }, enrollment -> {
+                signedIn(enrollment.session());
+                if (enrollment.recoveryCode() != null) showOwnerRecoveryCode(enrollment.recoveryCode());
+            });
         });
         body.getChildren().setAll(Ui.wrapped(setup ? "Create the workspace’s first operations owner account."
                 : "Sign in to access this workspace’s operations.", "muted"), field("Username", username));
         if (setup) body.getChildren().add(field("Display name", display));
         body.getChildren().addAll(field("Password", password), submit, error);
+        if (!setup) body.getChildren().add(Ui.button("Recover Owner password", null, "secondary",
+                () -> ownerRecoveryDialog(false)));
         body.getChildren().stream().filter(VBox.class::isInstance).map(VBox.class::cast).forEach(field -> field.setMaxWidth(360));
         password.setOnAction(event -> submit.fire());
     }
@@ -155,16 +159,21 @@ final class OperationsPanel {
         }
         var account = Ui.row(8, Ui.label(session.staff().name() + " · " + session.staff().role(),
                 "emphasis"), Ui.space(), Ui.button("Sign out", null, "secondary", () -> {
-            store.signOut(session);
-            session = null;
-            app.setActiveSession(null);
-            if (app.demo()) demoAccounts();
+            if (app.demo()) {
+                app.setActiveSession(null);
+                session = null;
+                demoAccounts();
+            }
             else {
                 app.lockLive();
             }
         }));
         if (!app.demo()) {
             account.getChildren().add(2, Ui.button("Change password", null, "secondary", this::showChangePassword));
+            if (session.staff().role() == Role.OWNER) {
+                account.getChildren().add(2, Ui.button("Owner recovery code", null, "secondary",
+                        () -> ownerRecoveryDialog(true)));
+            }
         }
         if (app.liveLocked() && session.staff().role() == Role.OWNER) {
             account.getChildren().add(2, Ui.button("Unlock workspace", Glyph.CHECK, "primary", () -> app.unlockLive(session, error::setText)));
@@ -200,10 +209,9 @@ final class OperationsPanel {
     }
 
     private void attendance(List<Visit> visits) {
-        ComboBox<Member> member = Ui.choice(shell.data().members().stream().sorted(Comparator.comparing(Member::name)).toList(),
-                "Choose a member", Member::name);
+        ComboBox<GymService.Lookup> member = Ui.choice(app.service().attendanceMembers(), "Choose a member", GymService.Lookup::name);
         Button checkIn = Ui.button("Check in", Glyph.CHECK, "primary", () -> {
-            Member selected = member.getValue();
+            GymService.Lookup selected = member.getValue();
             if (selected == null) { error.setText("Choose a member."); return; }
             mutate(() -> store.checkIn(session, selected.id()));
         });
@@ -243,7 +251,7 @@ final class OperationsPanel {
         if (session.staff().role() == Role.TRAINER) {
             table.mount(Ui.label("Your schedule", "muted"), null);
         } else {
-            ComboBox<Trainer> trainer = Ui.choice(shell.data().trainers(), "Choose a trainer", Trainer::name);
+            ComboBox<GymService.Lookup> trainer = Ui.choice(app.service().scheduleTrainers(), "Choose a trainer", GymService.Lookup::name);
             ComboBox<Availability> availability = Ui.choice(List.of(Availability.values()), "Availability",
                     value -> value == Availability.AVAILABLE ? "Available" : "Unavailable");
             availability.setValue(Availability.AVAILABLE);
@@ -254,7 +262,7 @@ final class OperationsPanel {
                     field("Start (24-hour)", opens), field("End (24-hour)", closes), field("Availability", availability));
             editor.getChildren().add(Ui.button("Add schedule", Glyph.PLUS, "primary", () -> {
                 try {
-                    Trainer selected = require(trainer, "Choose a trainer.");
+                    GymService.Lookup selected = require(trainer, "Choose a trainer.");
                     LocalDate selectedDate = Ui.readDate(date);
                     Instant startAt = localTime(selectedDate, opens.getText());
                     Instant endAt = localTime(selectedDate, closes.getText());
@@ -269,17 +277,14 @@ final class OperationsPanel {
     }
 
     private void renewals() {
-        GymOverview overview = new GymOverview(shell.data(), shell.today());
-        List<Membership> due = shell.data().members().stream().flatMap(member -> overview.terms(member.id()).stream().limit(1))
-                .filter(term -> !term.start().isAfter(shell.today()) && !term.end().isAfter(shell.today().plusDays(30)))
-                .sorted(Comparator.comparing(Membership::end)).toList();
-        ComboBox<Plan> plan = Ui.choice(shell.data().plans().stream().filter(Plan::offered).toList(),
+        var queue = app.service().renewalQueue();
+        ComboBox<Plan> plan = Ui.choice(queue.plans(),
                 "Choose renewal plan", p -> p.name() + " · " + Formats.money(p.fee(), p.currencyCode()));
-        var table = new RecordsTable<Membership>(due, "renewals", "No renewals in the next 30 days",
+        var table = new RecordsTable<GymService.Renewal>(queue.renewals(), "renewals", "No renewals in the next 30 days",
                 "Expired latest terms are also included when eligible.");
-        table.columns(Ui.textColumn("MEMBER", 185, overview::memberName), Ui.textColumn("PLAN", 140, Membership::planName),
+        table.columns(Ui.textColumn("MEMBER", 185, GymService.Renewal::member), Ui.textColumn("PLAN", 140, GymService.Renewal::plan),
                 Ui.textColumn("EXPIRY", 125, term -> Formats.date(term.end())),
-                Ui.textColumn("STATUS", 105, term -> overview.status(term).toString()));
+                Ui.textColumn("STATUS", 105, term -> term.status().toString()));
         table.mount(Ui.row(8, plan, Ui.space(), table.action("Renew", Glyph.RENEW, "primary", term -> {
             Plan chosen = plan.getValue();
             if (chosen == null) { error.setText("Choose a renewal plan."); return; }
@@ -335,6 +340,82 @@ final class OperationsPanel {
                 .filter(event -> !event.date().isBefore(from) && !event.date().isAfter(through)).forEach(event ->
                         body.getChildren().add(Ui.wrapped(Formats.date(event.date()) + " · " + event.title() + " — " +
                                 event.detail(), "muted")));
+    }
+
+    private void ownerRecoveryDialog(boolean regenerate) {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.initOwner(app.stage());
+        dialog.setTitle(regenerate ? "Replace Owner password recovery code" : "Recover Owner password");
+        PasswordField proof = new PasswordField();
+        PasswordField password = new PasswordField();
+        PasswordField confirmation = new PasswordField();
+        Label message = Ui.wrapped("", "form-error");
+        VBox fields = new VBox(10, field(regenerate ? "Current Owner password" : "Owner password recovery code", proof));
+        if (!regenerate) fields.getChildren().addAll(field("New Owner password", password),
+                field("Confirm new password", confirmation));
+        fields.getChildren().add(message);
+        var pane = dialog.getDialogPane();
+        app.applyAppearance(pane.getStylesheets());
+        pane.setContent(fields);
+        pane.getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        var confirm = pane.lookupButton(ButtonType.OK);
+        confirm.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            event.consume();
+            if (!regenerate && !password.getText().equals(confirmation.getText())) {
+                message.setText("The new passwords do not match.");
+                return;
+            }
+            char[] entered = proof.getText().strip().toCharArray();
+            if (regenerate) {
+                Arrays.fill(entered, '\0');
+                entered = proof.getText().toCharArray();
+            }
+            char[] authority = entered;
+            char[] replacement = password.getText().toCharArray();
+            proof.clear();
+            password.clear();
+            confirmation.clear();
+            pane.setDisable(true);
+            app.run(() -> {
+                try {
+                    return regenerate ? store.regenerateOwnerRecoveryCode(session, authority)
+                            : store.recoverOwnerPassword(authority, replacement);
+                } finally {
+                    Arrays.fill(authority, '\0');
+                    Arrays.fill(replacement, '\0');
+                }
+            }, code -> {
+                dialog.close();
+                if (!regenerate) credentials(false);
+                showOwnerRecoveryCode(code);
+            }, failure -> {
+                pane.setDisable(false);
+                message.setText(failure);
+            });
+        });
+        dialog.setOnHidden(event -> {
+            proof.clear();
+            password.clear();
+            confirmation.clear();
+        });
+        dialog.show();
+    }
+
+    private void showOwnerRecoveryCode(char[] code) {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.initOwner(app.stage());
+        dialog.setTitle("Save your Owner password recovery code");
+        TextField value = new TextField(new String(code));
+        Arrays.fill(code, '\0');
+        value.setEditable(false);
+        value.setId("owner-password-recovery-display");
+        var pane = dialog.getDialogPane();
+        app.applyAppearance(pane.getStylesheets());
+        pane.setContent(new VBox(10, Ui.wrapped("This code is shown once. Store it securely offline or in a password manager. "
+                + "It is separate from the Live database Recovery Key.", "muted"), value));
+        pane.getButtonTypes().add(ButtonType.CLOSE);
+        dialog.setOnHidden(event -> value.clear());
+        dialog.show();
     }
 
     private void showChangePassword() {
@@ -394,6 +475,10 @@ final class OperationsPanel {
                 shell.notice("Ready", false);
                 loaded.accept(value);
             } else if (value instanceof Session discarded) store.signOut(discarded);
+            else if (value instanceof OwnerEnrollment discarded) {
+                store.signOut(discarded.session());
+                if (discarded.recoveryCode() != null) Arrays.fill(discarded.recoveryCode(), '\0');
+            }
         }, message -> {
             body.setDisable(false);
             if (session != null && !app.demo() && !store.isSessionValid(session)) {
@@ -411,7 +496,7 @@ final class OperationsPanel {
         run(() -> { action.run(); return null; }, ignored -> { shell.refresh(); refresh(); });
     }
 
-    private ZoneId zone() { return app.settings().zoneId(); }
+    private ZoneId zone() { return app.workspaceZone(); }
     private Instant start() { return from.atStartOfDay(zone()).toInstant(); }
     private Instant end() { return through.plusDays(1).atStartOfDay(zone()).toInstant(); }
 
