@@ -41,7 +41,9 @@ final class OperationsPanel {
     private final ScrollPane page = new ScrollPane();
     private boolean active;
     private final VBox body = new VBox(10);
-    private final Label error = Ui.wrapped("", "danger");
+    private final VBox content = new VBox(11);
+    private final Node operationsHeading;
+    private final Label error = AuthView.feedback();
     private Session session;
     private View view;
     private LocalDate from;
@@ -51,11 +53,9 @@ final class OperationsPanel {
         this.app = app;
         this.shell = shell;
         store = app.operations();
-        VBox content = new VBox(11);
-        content.getStyleClass().addAll("primary-page", "record-page");
-        content.getChildren().addAll(
-                new PageHero("Operations", "Attendance, schedules and staff access",
-                        null, page, content).section(), body);
+        operationsHeading = new PageHero("Operations", "Workspace tools and staff account",
+                null, page, content).section();
+        showOperationsContent();
         body.getStyleClass().add("operations-content");
         page.setId("page-operations");
         page.getStyleClass().add("dashboard-scroll");
@@ -63,8 +63,7 @@ final class OperationsPanel {
         page.setFitToWidth(true);
         page.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         Ui.keepViewportLive(page);
-        error.visibleProperty().bind(error.textProperty().isNotEmpty());
-        error.managedProperty().bind(error.visibleProperty());
+
     }
 
     Node open() {
@@ -100,16 +99,54 @@ final class OperationsPanel {
         body.getChildren().add(1, roles);
     }
 
+    private void showOperationsContent() {
+        content.getStyleClass().setAll("primary-page", "record-page");
+        content.getChildren().setAll(operationsHeading, body);
+        page.getStyleClass().remove("auth-scroll");
+        page.setFitToHeight(false);
+    }
+
     private void credentials(boolean setup) {
-        TextField username = Ui.field("", "Username");
-        TextField display = Ui.field("", "Display name");
+        body.getChildren().clear();
+        content.getStyleClass().setAll("auth-content");
+        if (!page.getStyleClass().contains("auth-scroll")) page.getStyleClass().add("auth-scroll");
+        page.setFitToHeight(true);
+        TextField username = Ui.field("", "");
+        username.setId("staff-username");
+        TextField display = Ui.field("", "");
+        display.setId("staff-display-name");
         PasswordField password = new PasswordField();
-        password.setPromptText("Password");
-        Button submit = Ui.button(setup ? "Create owner account" : "Sign in", Glyph.CHECK, "primary", () -> {
-            String login = username.getText();
-            String name = display.getText();
+        password.setId("staff-password");
+        PasswordField confirmation = new PasswordField();
+        confirmation.setId("staff-password-confirmation");
+        Label rules = Ui.wrapped("Use 12–256 characters.", "auth-description");
+        String action = setup ? "Create owner account" : "Sign in";
+        Button submit = Ui.button(action, Glyph.ARROW, "primary", () -> {});
+        submit.setOnAction(event -> {
+            error.setText("");
+            String login = username.getText().strip();
+            String name = display.getText().strip();
+            if (login.isEmpty()) {
+                showCredentialError("Enter your username.", username);
+                return;
+            }
+            if (setup && !login.matches("[A-Za-z0-9][A-Za-z0-9._-]{2,47}")) {
+                showCredentialError("Use 3–48 letters, numbers, dots, underscores or hyphens. Start with a letter or number.", username);
+                return;
+            }
+            if (setup && (name.isEmpty() || name.length() > 60)) {
+                showCredentialError("Enter a display name of up to 60 characters.", display);
+                return;
+            }
+            if (password.getText().isEmpty()) {
+                showCredentialError("Enter your password.", password);
+                return;
+            }
+            if (setup && !validNewPassword(password, confirmation, error)) return;
             char[] secret = password.getText().toCharArray();
             password.clear();
+            confirmation.clear();
+            submit.setText(setup ? "Creating account…" : "Signing in…");
             run(() -> {
                 try {
                     return setup ? store.enrollOwner(login, name, secret)
@@ -120,16 +157,52 @@ final class OperationsPanel {
             }, enrollment -> {
                 signedIn(enrollment.session());
                 if (enrollment.recoveryCode() != null) showOwnerRecoveryCode(enrollment.recoveryCode());
+            }, failure -> {
+                submit.setText(action);
+                showCredentialError(failure, password);
             });
         });
-        body.getChildren().setAll(Ui.wrapped(setup ? "Create the workspace’s first operations owner account."
-                : "Sign in to access this workspace’s operations.", "muted"), field("Username", username));
-        if (setup) body.getChildren().add(field("Display name", display));
-        body.getChildren().addAll(field("Password", password), submit, error);
-        if (!setup) body.getChildren().add(Ui.button("Recover Owner password", null, "secondary",
-                () -> ownerRecoveryDialog(false)));
-        body.getChildren().stream().filter(VBox.class::isInstance).map(VBox.class::cast).forEach(field -> field.setMaxWidth(360));
-        password.setOnAction(event -> submit.fire());
+        submit.setId("staff-auth-submit");
+        submit.setDefaultButton(true);
+        VBox fields = new VBox(11, AuthView.field("Username", username));
+        if (setup) fields.getChildren().add(AuthView.field("Display name", display));
+        fields.getChildren().add(AuthView.field("Password", password));
+        if (setup) fields.getChildren().addAll(rules, AuthView.field("Confirm password", confirmation));
+        VBox card = AuthView.card(setup ? "Create the Owner account" : "Staff sign-in",
+                setup ? "The Owner manages staff access and Live workspace settings."
+                        : "Use the individual account assigned to you for this Live workspace.",
+                error, fields, submit);
+        if (!setup) {
+            Button recovery = Ui.button("Recover Owner password", Glyph.KEY, "secondary", () -> ownerRecoveryDialog(false));
+            recovery.getStyleClass().add("auth-recovery-action");
+            card.getChildren().add(recovery);
+        }
+        content.getChildren().setAll(card);
+        username.setOnAction(event -> (setup ? display : password).requestFocus());
+        display.setOnAction(event -> password.requestFocus());
+        password.setOnAction(event -> { if (setup) confirmation.requestFocus(); else submit.fire(); });
+        confirmation.setOnAction(event -> submit.fire());
+        AuthView.focus(username);
+    }
+
+    private void showCredentialError(String message, Control field) {
+        error.setText(message);
+        field.requestFocus();
+    }
+
+    private static boolean validNewPassword(PasswordField password, PasswordField confirmation, Label feedback) {
+        String value = password.getText();
+        if (value.length() < 12 || value.length() > 256) {
+            feedback.setText("Use a password with 12–256 characters.");
+            password.requestFocus();
+            return false;
+        }
+        if (!value.equals(confirmation.getText())) {
+            feedback.setText("The passwords do not match.");
+            confirmation.requestFocus();
+            return false;
+        }
+        return true;
     }
 
     private void signedIn(Session signedIn) {
@@ -140,6 +213,7 @@ final class OperationsPanel {
     }
 
     private void select(View selected) {
+        showOperationsContent();
         view = selected;
         from = selected == View.SCHEDULE ? shell.today() : shell.today().minusDays(6);
         through = selected == View.SCHEDULE ? shell.today().plusDays(6) : shell.today();
@@ -148,36 +222,52 @@ final class OperationsPanel {
 
     private void refresh() {
         FlowPane tabs = new FlowPane(6, 6);
+        tabs.getStyleClass().add("auth-role-tabs");
         List<View> visible = switch (session.staff().role()) {
             case OWNER -> List.of(View.values());
             case FRONT_DESK -> List.of(View.ATTENDANCE, View.HISTORY, View.SCHEDULE, View.RENEWALS);
             case TRAINER -> List.of(View.SCHEDULE);
         };
         for (View tab : visible) {
-            tabs.getChildren().add(Ui.button(tab.label, null, tab == view ? "primary" : "secondary",
-                    () -> select(tab)));
+            Button navigation = Ui.button(tab.label, null, tab == view ? "primary" : "secondary", () -> select(tab));
+            if (tab == view) navigation.setAccessibleHelp("Current section");
+            tabs.getChildren().add(navigation);
         }
-        var account = Ui.row(8, Ui.label(session.staff().name() + " · " + session.staff().role(),
-                "emphasis"), Ui.space(), Ui.button("Sign out", null, "secondary", () -> {
+        var role = Ui.label(session.staff().role().toString(), "auth-role");
+        var identity = new VBox(4, Ui.wrapped(session.staff().name(), "emphasis"), role);
+        identity.setMinWidth(140);
+        identity.setMaxWidth(260);
+        var actions = Ui.row(8);
+        var account = Ui.row(14, identity, Ui.space(), actions);
+        account.getStyleClass().add("auth-account");
+        if (!app.demo()) {
+            if (app.liveLocked() && session.staff().role() == Role.OWNER) {
+                actions.getChildren().add(Ui.button("Unlock workspace", Glyph.LOCK, "primary",
+                        () -> app.unlockLive(session, error::setText)));
+            }
+            var accountMenu = new MenuButton("Account");
+            accountMenu.getStyleClass().add("auth-account-menu");
+            accountMenu.setAccessibleText("Account for " + session.staff().name() + ", " + session.staff().role());
+            var change = new MenuItem("Change password…");
+            change.setOnAction(event -> showChangePassword());
+            accountMenu.getItems().add(change);
+            if (session.staff().role() == Role.OWNER) {
+                var recovery = new MenuItem("Owner recovery code…");
+                recovery.setOnAction(event -> ownerRecoveryDialog(true));
+                accountMenu.getItems().add(recovery);
+            }
+            var switchAccount = new MenuItem("Switch staff account…");
+            switchAccount.setOnAction(event -> app.switchLiveAccount());
+            accountMenu.getItems().add(switchAccount);
+            actions.getChildren().add(accountMenu);
+        }
+        actions.getChildren().add(Ui.button("Sign out", null, "secondary", () -> {
             if (app.demo()) {
                 app.setActiveSession(null);
                 session = null;
                 demoAccounts();
-            }
-            else {
-                app.lockLive();
-            }
+            } else app.lockLive();
         }));
-        if (!app.demo()) {
-            account.getChildren().add(2, Ui.button("Change password", null, "secondary", this::showChangePassword));
-            if (session.staff().role() == Role.OWNER) {
-                account.getChildren().add(2, Ui.button("Owner recovery code", null, "secondary",
-                        () -> ownerRecoveryDialog(true)));
-            }
-        }
-        if (app.liveLocked() && session.staff().role() == Role.OWNER) {
-            account.getChildren().add(2, Ui.button("Unlock workspace", Glyph.CHECK, "primary", () -> app.unlockLive(session, error::setText)));
-        }
         body.getChildren().setAll(account, tabs, error);
         switch (view) {
             case ATTENDANCE -> run(() -> store.visits(session, null, null, true), this::attendance);
@@ -244,11 +334,13 @@ final class OperationsPanel {
     }
 
     private void schedule(List<Slot> slots) {
-        var table = new RecordsTable<Slot>(slots, "entries", "No schedule entries", "Choose another date range or add availability.");
+        boolean trainerView = session.staff().role() == Role.TRAINER;
+        var table = new RecordsTable<Slot>(slots, "entries", "No schedule entries",
+                trainerView ? "Choose another date range to see your schedule." : "Choose another date range or add availability.");
         table.columns(Ui.textColumn("TRAINER", 185, Slot::trainer), Ui.textColumn("START", 160, s -> stamp(s.starts())),
                 Ui.textColumn("END", 160, s -> stamp(s.ends())), Ui.textColumn("AVAILABILITY", 130,
                 s -> s.availability() == Availability.AVAILABLE ? "Available" : "Unavailable"));
-        if (session.staff().role() == Role.TRAINER) {
+        if (trainerView) {
             table.mount(Ui.label("Your schedule", "muted"), null);
         } else {
             ComboBox<GymService.Lookup> trainer = Ui.choice(app.service().scheduleTrainers(), "Choose a trainer", GymService.Lookup::name);
@@ -342,57 +434,110 @@ final class OperationsPanel {
                                 event.detail(), "muted")));
     }
 
+    private enum PasswordAction { CHANGE, RECOVER_OWNER, REPLACE_CODE }
+
     private void ownerRecoveryDialog(boolean regenerate) {
+        credentialDialog(regenerate ? PasswordAction.REPLACE_CODE : PasswordAction.RECOVER_OWNER);
+    }
+
+    private void showChangePassword() {
+        if (session != null && !app.demo()) credentialDialog(PasswordAction.CHANGE);
+    }
+
+    private void credentialDialog(PasswordAction action) {
+        String heading = switch (action) {
+            case CHANGE -> "Change password";
+            case RECOVER_OWNER -> "Recover Owner password";
+            case REPLACE_CODE -> "Issue an Owner recovery code";
+        };
+        String description = switch (action) {
+            case CHANGE -> "Signed in as " + session.staff().name() + " · " + session.staff().role();
+            case RECOVER_OWNER -> "Use the offline Owner password recovery code you saved. The database Recovery Key has a separate purpose.";
+            case REPLACE_CODE -> "Confirm your current password. The new code replaces any code already issued.";
+        };
+        String proofLabel = action == PasswordAction.RECOVER_OWNER ? "Owner password recovery code" : "Current password";
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.initOwner(app.stage());
-        dialog.setTitle(regenerate ? "Replace Owner password recovery code" : "Recover Owner password");
+        dialog.setTitle(heading + " — GymStack");
         PasswordField proof = new PasswordField();
+        proof.setId("credential-proof");
         PasswordField password = new PasswordField();
+        password.setId("credential-new-password");
         PasswordField confirmation = new PasswordField();
-        Label message = Ui.wrapped("", "form-error");
-        VBox fields = new VBox(10, field(regenerate ? "Current Owner password" : "Owner password recovery code", proof));
-        if (!regenerate) fields.getChildren().addAll(field("New Owner password", password),
-                field("Confirm new password", confirmation));
-        fields.getChildren().add(message);
+        confirmation.setId("credential-confirm-password");
+        Label message = AuthView.feedback();
+        VBox fields = new VBox(12, AuthView.heading(heading, description), message, AuthView.field(proofLabel, proof));
+        fields.getStyleClass().add("auth-dialog-content");
+        if (action != PasswordAction.REPLACE_CODE) {
+            fields.getChildren().addAll(AuthView.field("New password", password),
+                    Ui.wrapped("Use 12–256 characters.", "auth-description"), AuthView.field("Confirm new password", confirmation));
+        }
+        AuthView.dialog(app, dialog, fields);
         var pane = dialog.getDialogPane();
-        app.applyAppearance(pane.getStylesheets());
-        pane.setContent(fields);
-        pane.getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        var confirm = pane.lookupButton(ButtonType.OK);
-        confirm.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+        pane.getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
+        var submit = (Button) pane.lookupButton(ButtonType.OK);
+        String label = switch (action) {
+            case CHANGE -> "Update password";
+            case RECOVER_OWNER -> "Reset Owner password";
+            case REPLACE_CODE -> "Issue recovery code";
+        };
+        submit.setText(label);
+        submit.getStyleClass().add("primary");
+        submit.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
             event.consume();
-            if (!regenerate && !password.getText().equals(confirmation.getText())) {
-                message.setText("The new passwords do not match.");
+            message.setText("");
+            String entered = action == PasswordAction.RECOVER_OWNER ? proof.getText().strip() : proof.getText();
+            if (entered.isEmpty()) {
+                message.setText("Enter " + (action == PasswordAction.RECOVER_OWNER
+                        ? "the Owner password recovery code." : "your current password."));
+                proof.requestFocus();
                 return;
             }
-            char[] entered = proof.getText().strip().toCharArray();
-            if (regenerate) {
-                Arrays.fill(entered, '\0');
-                entered = proof.getText().toCharArray();
-            }
-            char[] authority = entered;
+            if (action != PasswordAction.REPLACE_CODE && !validNewPassword(password, confirmation, message)) return;
+            char[] authority = entered.toCharArray();
             char[] replacement = password.getText().toCharArray();
             proof.clear();
             password.clear();
             confirmation.clear();
             pane.setDisable(true);
+            submit.setText("Working…");
             app.run(() -> {
                 try {
-                    return regenerate ? store.regenerateOwnerRecoveryCode(session, authority)
-                            : store.recoverOwnerPassword(authority, replacement);
+                    return switch (action) {
+                        case CHANGE -> {
+                            store.changePassword(session, authority, replacement);
+                            yield null;
+                        }
+                        case RECOVER_OWNER -> store.recoverOwnerPassword(authority, replacement);
+                        case REPLACE_CODE -> store.regenerateOwnerRecoveryCode(session, authority);
+                    };
                 } finally {
                     Arrays.fill(authority, '\0');
                     Arrays.fill(replacement, '\0');
                 }
             }, code -> {
+                pane.setDisable(false);
                 dialog.close();
-                if (!regenerate) credentials(false);
-                showOwnerRecoveryCode(code);
+                if (action == PasswordAction.CHANGE) {
+                    shell.notice("Password updated.", false);
+                    refresh();
+                } else {
+                    if (action == PasswordAction.RECOVER_OWNER) {
+                        credentials(false);
+                    }
+                    showOwnerRecoveryCode(code);
+                }
             }, failure -> {
                 pane.setDisable(false);
+                submit.setText(label);
                 message.setText(failure);
+                proof.requestFocus();
             });
         });
+        proof.setOnAction(event -> { if (action == PasswordAction.REPLACE_CODE) submit.fire(); else password.requestFocus(); });
+        password.setOnAction(event -> confirmation.requestFocus());
+        confirmation.setOnAction(event -> submit.fire());
+        dialog.setOnShown(event -> AuthView.focus(proof));
+        dialog.setOnCloseRequest(event -> { if (pane.isDisabled()) event.consume(); });
         dialog.setOnHidden(event -> {
             proof.clear();
             password.clear();
@@ -403,63 +548,27 @@ final class OperationsPanel {
 
     private void showOwnerRecoveryCode(char[] code) {
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.initOwner(app.stage());
-        dialog.setTitle("Save your Owner password recovery code");
+        dialog.setTitle("Owner password recovery code — GymStack");
         TextField value = new TextField(new String(code));
         Arrays.fill(code, '\0');
         value.setEditable(false);
         value.setId("owner-password-recovery-display");
+        value.getStyleClass().add("auth-code");
+        VBox content = new VBox(14,
+                AuthView.heading("Save your recovery code", "This is the only time GymStack displays this code."),
+                AuthView.field("Owner password recovery code", value),
+                Ui.wrapped("Store it offline or in a password manager. A successful password reset replaces this code.", "auth-description"),
+                Ui.wrapped("Keep the database Recovery Key separately. It unlocks encrypted storage.", "preview"));
+        content.getStyleClass().add("auth-dialog-content");
+        AuthView.dialog(app, dialog, content);
         var pane = dialog.getDialogPane();
-        app.applyAppearance(pane.getStylesheets());
-        pane.setContent(new VBox(10, Ui.wrapped("This code is shown once. Store it securely offline or in a password manager. "
-                + "It is separate from the Live database Recovery Key.", "muted"), value));
         pane.getButtonTypes().add(ButtonType.CLOSE);
+        Button done = (Button) pane.lookupButton(ButtonType.CLOSE);
+        done.setText("Done");
+        done.getStyleClass().add("primary");
+        dialog.setOnShown(event -> AuthView.focus(done));
         dialog.setOnHidden(event -> value.clear());
         dialog.show();
-    }
-
-    private void showChangePassword() {
-        if (session == null || app.demo()) return;
-        PasswordField current = new PasswordField();
-        PasswordField updated = new PasswordField();
-        Label dialogError = Ui.wrapped("", "form-error");
-        VBox box = new VBox(10,
-                Ui.label("Change password", "dialog-title"),
-                Ui.wrapped("Signed in as " + session.staff().name() + " (" + session.staff().username() + ").", "muted"),
-                field("Current password", current),
-                field("New password (12–256 characters)", updated),
-                dialogError);
-        box.setPadding(new javafx.geometry.Insets(18));
-        box.getStyleClass().add("app-shell");
-        javafx.stage.Stage modal = new javafx.stage.Stage();
-        modal.initOwner(app.stage());
-        modal.initModality(javafx.stage.Modality.WINDOW_MODAL);
-        modal.setTitle("Change password");
-        box.getChildren().add(Ui.row(8, Ui.space(),
-                Ui.button("Cancel", null, "secondary", modal::close),
-                Ui.button("Update password", Glyph.CHECK, "primary", () -> {
-                    char[] cur = current.getText().toCharArray();
-                    char[] nxt = updated.getText().toCharArray();
-                    current.clear();
-                    updated.clear();
-                    app.run(() -> {
-                        try {
-                            store.changePassword(session, cur, nxt);
-                            return null;
-                        } finally {
-                            Arrays.fill(cur, '\0');
-                            Arrays.fill(nxt, '\0');
-                        }
-                    }, ignored -> {
-                        modal.close();
-                        shell.notice("Password updated.", false);
-                        refresh();
-                    }, dialogError::setText);
-                })));
-        javafx.scene.Scene modalScene = new javafx.scene.Scene(box, 420, 310);
-        modalScene.getStylesheets().setAll(app.stage().getScene().getStylesheets());
-        modal.setScene(modalScene);
-        modal.show();
     }
 
     private void append(RecordsTable<?> table) {
@@ -467,10 +576,14 @@ final class OperationsPanel {
     }
 
     private <T> void run(Callable<T> action, Consumer<T> loaded) {
+        run(action, loaded, error::setText);
+    }
+
+    private <T> void run(Callable<T> action, Consumer<T> loaded, Consumer<String> onFailure) {
         error.setText("");
-        body.setDisable(true);
+        content.setDisable(true);
         app.run(action, value -> {
-            body.setDisable(false);
+            content.setDisable(false);
             if (active) {
                 shell.notice("Ready", false);
                 loaded.accept(value);
@@ -480,13 +593,13 @@ final class OperationsPanel {
                 if (discarded.recoveryCode() != null) Arrays.fill(discarded.recoveryCode(), '\0');
             }
         }, message -> {
-            body.setDisable(false);
+            content.setDisable(false);
             if (session != null && !app.demo() && !store.isSessionValid(session)) {
                 session = null;
                 app.lockLive();
                 return;
             }
-            error.setText(message);
+            onFailure.accept(message);
         });
     }
 

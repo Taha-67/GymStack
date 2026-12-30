@@ -85,14 +85,40 @@ class DesktopSmokeTest {
     }
 
     @Test
-    @Timeout(45)
+    @Timeout(75)
     void liveRequiresEnrollmentAndFreshSignIn(@org.junit.jupiter.api.io.TempDir Path fixture) throws Exception {
         open(fixture);
+        if (Boolean.getBoolean("gymstack.sageTest")) {
+            fx(() -> {
+                var appearance = root("#workspace-menu", MenuButton.class).getItems().stream()
+                        .filter(item -> item.getText().equals("Appearance")).findFirst().orElseThrow();
+                ((Menu) appearance).getItems().getLast().fire();
+                return null;
+            });
+        }
+        fx(() -> { stage.setMaximized(false); stage.setWidth(960); stage.setHeight(600); return null; });
         enterWorkspace("Switch to live workspace", "Live workspace opened.");
+        captureAuth("01-workspace-selection");
         assertTrue(fx(() -> hasLockedButton("Set up Owner")));
         assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
         fx(() -> { lockedButton("Set up Owner").fire(); return null; });
         await(() -> operationsButton("Create owner account") != null);
+        await(() -> hasNodeFocus(stage.getScene(), stage.getScene().lookup("#staff-username")));
+        captureAuth("02-owner-setup");
+        fx(() -> {
+            TextField login = root("#staff-username", TextField.class);
+            login.setText(OWNER_LOGIN);
+            login.fireEvent(new javafx.event.ActionEvent());
+            assertTrue(hasNodeFocus(stage.getScene(), stage.getScene().lookup("#staff-display-name")));
+            root("#staff-password", PasswordField.class).setText(OWNER_PASSWORD);
+            root("#staff-password-confirmation", PasswordField.class).setText("different password");
+            root("#staff-display-name", TextField.class).setText("Synthetic Owner");
+            operationsButton("Create owner account").fire();
+            return null;
+        });
+        await(() -> stage.getScene().lookup(".form-error") instanceof Label label
+                && label.getText().equals("The passwords do not match."));
+        captureAuth("02b-password-validation");
         fillStaffCredentials(OWNER_LOGIN, OWNER_PASSWORD, true);
         await(() -> operationsButton("Unlock workspace") != null);
         dismissOwnerRecoveryCode();
@@ -101,25 +127,87 @@ class DesktopSmokeTest {
         fx(() -> {
             app.operations().addStaff(app.activeSession(), "test.desk", "Synthetic desk",
                     in.ironline.persistence.OperationsStore.Role.FRONT_DESK, null, "test desk password".toCharArray());
+            app.service().saveTrainer(null, "Synthetic trainer", "9876500001", "Strength", 5);
+            var trainer = app.service().data().trainers().getFirst();
+            app.operations().addStaff(app.activeSession(), "test.trainer", "Synthetic trainer",
+                    in.ironline.persistence.OperationsStore.Role.TRAINER, trainer.id(), "test trainer password".toCharArray());
             root("#workspace-menu", MenuButton.class).getItems().stream()
                     .filter(item -> "Lock Live workspace".equals(item.getText())).findFirst().orElseThrow().fire();
             return null;
         });
         assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        captureAuth("04-locked-live");
         fx(() -> { lockedButton("Staff sign-in").fire(); return null; });
         awaitStaffCredentials("Sign in");
         assertNotNull(fx(() -> operationsButton("Recover Owner password")));
+        captureAuth("05-staff-sign-in");
+        fx(() -> { operationsButton("Recover Owner password").fire(); return null; });
+        await(() -> Window.getWindows().stream().anyMatch(window -> window.isShowing()
+                && window.getScene() != null && window.getScene().lookup("#credential-proof") != null));
+        Scene recovery = fx(() -> Window.getWindows().stream().filter(window -> window.isShowing()
+                && window.getScene() != null && window.getScene().lookup("#credential-proof") != null)
+                .findFirst().orElseThrow().getScene());
+        captureAuth(recovery, "05b-owner-recovery");
+        fx(() -> {
+            ((Button) ((DialogPane) recovery.getRoot()).lookupButton(ButtonType.OK)).fire();
+            assertEquals("Enter the Owner password recovery code.", ((Label) recovery.lookup(".form-error")).getText());
+            return null;
+        });
+        fx(() -> { ((Button) ((DialogPane) recovery.getRoot()).lookupButton(ButtonType.CANCEL)).fire(); return null; });
         signIntoOperations("test.desk", "test desk password");
         await(() -> operationsButton("Sign out") != null && !stage.getScene().getRoot().isDisabled());
         assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
         assertNull(fx(() -> operationsButton("Unlock workspace")));
-        fx(() -> { operationsButton("Sign out").fire(); return null; });
+        fx(() -> {
+            stage.setWidth(1280);
+            stage.setHeight(800);
+            return null;
+        });
+        await(() -> stage.getScene().getWidth() >= 1200);
+        captureAuth("06-front-desk");
+        switchStaffAccount("Front desk");
+        signIntoOperations("test.trainer", "test trainer password");
+        await(() -> operationsButton("Trainer schedules") != null && !stage.getScene().getRoot().isDisabled());
+        assertNull(fx(() -> operationsButton("Attendance")));
+        assertNull(fx(() -> operationsButton("Renewals")));
+        captureAuth("07-trainer");
+        switchStaffAccount("Trainer");
+        signIntoOperations(OWNER_LOGIN, OWNER_PASSWORD);
+        unlockOwner();
+        captureAuth("08-owner-session");
+        fx(() -> { app.lockLive(); return null; });
         await(() -> hasLockedButton("Staff sign-in"));
         authenticateOwnerIfLocked();
         assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
         close();
         open(fixture);
         assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        assertNull(fxError.get());
+    }
+
+    @Test
+    @Timeout(45)
+    void unavailableLiveOffersRecoveryAndDemo(@org.junit.jupiter.api.io.TempDir Path fixture) throws Exception {
+        Files.writeString(fixture.resolve("workspace.txt"), "live");
+        fx(() -> {
+            app = new GymApp();
+            stage = new Stage();
+            app.start(stage, fixture);
+            stage.setMaximized(false);
+            stage.setWidth(960);
+            stage.setHeight(600);
+            app.setSageAppearance(Boolean.getBoolean("gymstack.sageTest"));
+            return null;
+        });
+        await(() -> hasLockedButton("Recover a Live copy…"));
+        assertNull(fx(() -> stage.getScene().lookup("#nav-reports")));
+        assertTrue(fx(() -> stage.getScene().lookup(".form-error") instanceof Label message
+                && message.getText().contains("database is missing")));
+        captureAuth("09-unavailable-live");
+        fx(() -> { lockedButton("Open Demo workspace").fire(); return null; });
+        awaitNotice("Ready");
+        assertTrue(fx(app::demo));
+        assertFalse(Files.exists(fixture.resolve("gym.db")));
         assertNull(fxError.get());
     }
 
@@ -1503,9 +1591,42 @@ class DesktopSmokeTest {
         await(() -> operationsButton(submit) != null);
     }
 
+    private void switchStaffAccount(String role) throws Exception {
+        fx(() -> {
+            MenuButton menu = stage.getScene().getRoot().lookupAll(".menu-button").stream().filter(MenuButton.class::isInstance)
+                    .map(MenuButton.class::cast).filter(button -> "Account".equals(button.getText())).findFirst().orElseThrow();
+            assertTrue(menu.getAccessibleText().contains(role));
+            menu.getItems().stream().filter(item -> "Switch staff account…".equals(item.getText())).findFirst().orElseThrow().fire();
+            return null;
+        });
+        awaitStaffCredentials("Sign in");
+    }
+
+    private void captureAuth(String name) throws Exception {
+        captureAuth(fx(stage::getScene), name);
+    }
+
+    private void captureAuth(Scene scene, String name) throws Exception {
+        String folder = System.getProperty("gymstack.authEvidence");
+        if (folder == null || !screenshotsEnabled()) return;
+        captureScene(scene, Files.createDirectories(Path.of(folder)).resolve(name + ".png"));
+    }
+
     private void dismissOwnerRecoveryCode() throws Exception {
         await(() -> Window.getWindows().stream().anyMatch(window -> window.getScene() != null
                 && window.getScene().lookup("#owner-password-recovery-display") != null));
+        if (System.getProperty("gymstack.authEvidence") != null && screenshotsEnabled()) {
+            Scene evidenceScene = fx(() -> {
+                Scene codeScene = Window.getWindows().stream().filter(window -> window.getScene() != null
+                        && window.getScene().lookup("#owner-password-recovery-display") != null)
+                        .findFirst().orElseThrow().getScene();
+                TextField field = (TextField) codeScene.lookup("#owner-password-recovery-display");
+                assertEquals(43, field.getLength());
+                field.setText("SAMPLE-ONLY-FOR-SYNTHETIC-VISUAL-EVIDENCE");
+                return codeScene;
+            });
+            captureAuth(evidenceScene, "03-recovery-code");
+        }
         fx(() -> {
             for (Window window : List.copyOf(Window.getWindows())) {
                 if (window.getScene() != null && window.getScene().lookup("#owner-password-recovery-display") != null) {
@@ -1526,15 +1647,13 @@ class DesktopSmokeTest {
     private void fillStaffCredentials(String username, String password, boolean setup) throws Exception {
         fx(() -> {
             var operationsPage = stage.getScene().lookup("#page-operations");
-            TextField login = operationsPage.lookupAll(".text-field").stream().filter(TextField.class::isInstance)
-                    .map(TextField.class::cast).filter(field -> "Username".equals(field.getPromptText()))
-                    .findFirst().orElseThrow();
+            TextField login = (TextField) operationsPage.lookup("#staff-username");
             login.setText(username);
-            ((javafx.scene.control.PasswordField) operationsPage.lookup(".password-field")).setText(password);
-            if (setup) operationsPage.lookupAll(".text-field").stream().filter(TextField.class::isInstance)
-                    .map(TextField.class::cast).filter(field -> "Display name".equals(field.getPromptText()))
-                    .findFirst().orElseThrow().setText("Synthetic Owner");
-            operationsButton(setup ? "Create owner account" : "Sign in").fire();
+            ((PasswordField) operationsPage.lookup("#staff-password")).setText(password);
+            if (setup) ((TextField) operationsPage.lookup("#staff-display-name")).setText("Synthetic Owner");
+            if (setup) ((PasswordField) operationsPage.lookup("#staff-password-confirmation")).setText(password);
+            var submitFrom = (PasswordField) operationsPage.lookup(setup ? "#staff-password-confirmation" : "#staff-password");
+            submitFrom.fireEvent(new javafx.event.ActionEvent());
             return null;
         });
     }

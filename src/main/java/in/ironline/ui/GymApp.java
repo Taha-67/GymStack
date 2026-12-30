@@ -12,8 +12,9 @@ import javafx.concurrent.Task;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.SnapshotParameters;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.control.ProgressIndicator;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
@@ -114,7 +115,8 @@ public final class GymApp extends Application {
         WindowsCaption.style(stage.getTitle());
         sessionWatch = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
                 javafx.util.Duration.seconds(5), event -> {
-                    if (!busy && !demo && activeSession != null && !operations.isSessionValid(activeSession)) lockLive();
+                    if (!busy && !demo && activeSession != null && !operations.isSessionValid(activeSession))
+                        lockLive("Your session ended. Sign in again to continue.");
                 }));
         sessionWatch.setCycleCount(javafx.animation.Animation.INDEFINITE);
         sessionWatch.play();
@@ -176,19 +178,27 @@ public final class GymApp extends Application {
     }
 
     private void startupError(String message, boolean startingDemo) {
-        HBox buttons = Ui.row(10,
-                Ui.button("Try again", null, "primary", this::load));
-        if (startingDemo) buttons.getChildren().add(Ui.button("Restore backup…", null, "secondary",
+        startupError(message, startingDemo, this::load);
+    }
+
+    private void startupError(String message, boolean startingDemo, Runnable retryOpen) {
+        Button retry = Ui.button("Try again", Glyph.RENEW, "primary", retryOpen);
+        var actions = new javafx.scene.layout.FlowPane(8, 8, retry);
+        if (startingDemo) actions.getChildren().add(Ui.button("Restore Demo backup…", null, "secondary",
                 () -> Forms.startupRestoreDialog(this, true)));
-        if (!startingDemo) {
-            buttons.getChildren().add(Ui.button("Recover a Live copy…", null, "secondary", () -> Forms.recoverLiveCopy(this)));
-            buttons.getChildren().add(Ui.button("Open Demo workspace", null, "secondary", this::switchToDemoFromError));
+        else {
+            actions.getChildren().addAll(
+                    Ui.button("Recover a Live copy…", Glyph.KEY, "secondary", () -> Forms.recoverLiveCopy(this)),
+                    Ui.button("Open Demo workspace", null, "secondary", this::switchToDemoFromError));
         }
-        buttons.getChildren().add(Ui.button("Close", null, "", Platform::exit));
-        VBox page = new VBox(14, Glyph.mark(42), Ui.label("Couldn’t open GymStack", "page-title"),
-                Ui.wrapped(message, "form-error"), Ui.wrapped(directory.toString(), "muted"), buttons);
-        page.getStyleClass().add("startup-error");
-        scene.setRoot(page);
+        Label failure = Ui.wrapped(message, "form-error");
+        scene.setRoot(AuthView.screen(AuthView.header("Workspace access",
+                        Ui.button("Close GymStack", null, "secondary", Platform::exit)),
+                AuthView.card(startingDemo ? "Demo workspace unavailable" : "Live workspace unavailable",
+                        startingDemo ? "Try opening Demo again or restore a Demo backup."
+                                : "You can recover an encrypted backup into a separate workspace.",
+                        failure, actions)));
+        AuthView.focus(retry);
     }
 
     private Workspace open(boolean demo) throws IOException, in.ironline.model.GymException {
@@ -397,11 +407,12 @@ public final class GymApp extends Application {
             else if (next.backupWarning() != null) shell.notice(next.backupWarning(), true);
         }, failure -> {
             if (!target && failure instanceof FileGymStore.WorkspaceKeyRequiredException keyReq) {
-                Forms.workspaceKeyDialog(this, false, keyReq, this::switchWorkspace, null, msg -> startupError(msg, false));
+                Forms.workspaceKeyDialog(this, false, keyReq, this::switchWorkspace, null,
+                        msg -> startupError(msg, false, this::switchWorkspace));
                 return;
             }
             String message = failure.getMessage() == null ? "The operation could not finish." : failure.getMessage();
-            if (!target) startupError(message, false);
+            if (!target) startupError(message, false, this::switchWorkspace);
             else if (liveLocked) renderLockedWorkspace(message);
             else shell.notice(message, true);
         });
@@ -456,6 +467,17 @@ public final class GymApp extends Application {
     }
 
     void lockLive() {
+        lockLive("");
+    }
+
+    void switchLiveAccount() {
+        lockLive("Sign in with the staff account you want to use.");
+        javafx.application.Platform.runLater(() -> {
+            if (!busy && !demo && liveLocked && activeSession == null) openLiveCredentials();
+        });
+    }
+
+    private void lockLive(String message) {
         if (demo) return;
         auditProtected("Workspace locked", "Live workspace");
         liveLocked = true;
@@ -466,25 +488,25 @@ public final class GymApp extends Application {
         }
         store.lockWorkspaceKey();
         shell = new Shell(this);
-        renderLockedWorkspace("");
+        renderLockedWorkspace(message);
     }
 
     void restrictToOperations() {
         if (demo) return;
         liveLocked = true;
         var page = shell.operationsPage();
+        var identity = activeSession == null ? "Live workspace" : "Live workspace · " + activeSession.staff().role();
+        var header = AuthView.header(identity,
+                Ui.button("Open Demo workspace", null, "secondary", this::switchWorkspace));
         if (restrictedOperations != null) {
             if (restrictedOperations.getCenter() != page) restrictedOperations.setCenter(page);
+            restrictedOperations.setTop(header);
             return;
         }
         shell.detachOperationsPage();
         restrictedOperations = new javafx.scene.layout.BorderPane(page);
-        restrictedOperations.getStyleClass().add("app-shell");
-        HBox top = Ui.row(12, Glyph.mark(28), Ui.label("GymStack", "brand-word"),
-                Ui.label("Live · Operations", "muted"), Ui.space(),
-                Ui.button("Open Demo workspace", null, "secondary", this::switchWorkspace));
-        top.getStyleClass().add("top-bar");
-        restrictedOperations.setTop(top);
+        restrictedOperations.getStyleClass().add("auth-shell");
+        restrictedOperations.setTop(header);
         scene.setRoot(restrictedOperations);
     }
 
@@ -515,14 +537,22 @@ public final class GymApp extends Application {
 
     private void renderLockedWorkspace(String message) {
         detachRestrictedOperations();
-        VBox page = new VBox(14, Glyph.mark(42), Ui.label("Live workspace locked", "page-title"),
-                Ui.wrapped(ownerSetup ? "Create the first Owner account to use Live."
-                        : "Sign in to use the operations permitted for your staff account.", "muted"),
-                Ui.row(10, Ui.button(ownerSetup ? "Set up Owner" : "Staff sign-in", null, "primary", this::openLiveCredentials),
-                        Ui.button("Open Demo workspace", null, "secondary", this::switchWorkspace)));
-        page.getStyleClass().add("startup-error");
-        if (!message.isBlank()) page.getChildren().add(Ui.wrapped(message, "form-error"));
-        scene.setRoot(page);
+        Button staff = Ui.button(ownerSetup ? "Set up Owner" : "Staff sign-in",
+                ownerSetup ? Glyph.MEMBERS : Glyph.LOCK, "primary", this::openLiveCredentials);
+        staff.setId("live-entry-action");
+        Button demoEntry = Ui.button("Open Demo workspace", Glyph.ARROW, "secondary", this::switchWorkspace);
+        Label status = Ui.wrapped(message, "preview");
+        status.setManaged(!message.isBlank());
+        status.setVisible(!message.isBlank());
+        VBox alternate = new VBox(9, Ui.label("Demo workspace", "auth-field-label"),
+                Ui.wrapped("Explore sample records in a separate workspace.", "auth-description"), demoEntry);
+        alternate.getStyleClass().add("auth-alternate");
+        scene.setRoot(AuthView.screen(AuthView.header("Workspace access"),
+                AuthView.card(ownerSetup ? "Set up your Live workspace" : "Live workspace locked",
+                        ownerSetup ? "Create the first Owner account to manage gym records and staff access."
+                                : "Sign in with your staff account to open your assigned tools.",
+                        status, staff, alternate)));
+        AuthView.focus(staff);
     }
 
     private void openLiveCredentials() {
@@ -554,14 +584,19 @@ public final class GymApp extends Application {
         busy = true;
         if (shell != null) shell.setBusy(true);
         if (restrictedOperations != null) restrictedOperations.setDisable(true);
+        var entryRoot = scene.getRoot();
+        boolean entryBusy = entryRoot.getStyleClass().contains("auth-shell");
+        if (entryBusy) entryRoot.setDisable(true);
         Task<T> task = new Task<>() {
             @Override protected T call() throws Exception { return action.call(); }
         };
         task.setOnSucceeded(event -> {
+            if (entryBusy) entryRoot.setDisable(false);
             finishJob();
             success.accept(task.getValue());
         });
         task.setOnFailed(event -> {
+            if (entryBusy) entryRoot.setDisable(false);
             finishJob();
             failure.accept(task.getException());
         });

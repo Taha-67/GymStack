@@ -1331,29 +1331,39 @@ final class Forms {
         File parent = directoryChooser.showDialog(app.stage());
         if (parent == null) return;
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.initOwner(app.stage());
-        dialog.setTitle("Recover Live backup to a new workspace");
+        dialog.setTitle("Recover an encrypted Live copy — GymStack");
         PasswordField backupKey = new PasswordField();
-        backupKey.setPromptText("Backup Recovery Key or passphrase");
         PasswordField workspacePassphrase = new PasswordField();
-        workspacePassphrase.setPromptText("New workspace passphrase");
         PasswordField confirmation = new PasswordField();
-        confirmation.setPromptText("Confirm new workspace passphrase");
-        TextField username = Ui.field("", "Owner username from the backup");
+        TextField username = Ui.field("", "");
         PasswordField ownerPassword = new PasswordField();
-        ownerPassword.setPromptText("Owner password from the backup");
         CheckBox legacy = new CheckBox("This backup predates Owner enrollment");
-        Label error = Ui.wrapped("", "form-error");
+        Label error = AuthView.feedback();
+        VBox fields = new VBox(11,
+                AuthView.heading("Recover a Live copy", "The original workspace and backup stay in place. "
+                        + "For a backup with staff accounts, use the Owner credentials from that backup."),
+                error, AuthView.field("Backup Recovery Key or passphrase", backupKey),
+                AuthView.field("Owner username from the backup", username),
+                AuthView.field("Owner password from the backup", ownerPassword), legacy,
+                new Separator(), AuthView.field("New workspace passphrase", workspacePassphrase),
+                AuthView.field("Confirm new workspace passphrase", confirmation));
+        fields.getStyleClass().add("auth-dialog-content");
+        AuthView.dialog(app, dialog, boundedBody(app, fields));
         var pane = dialog.getDialogPane();
-        app.applyAppearance(pane.getStylesheets());
-        pane.setContent(new VBox(10, Ui.wrapped("The original workspace and backup stay in place. "
-                + "Use the Owner credentials from the backup if it has staff accounts.", "muted"),
-                backupKey, workspacePassphrase, confirmation, username, ownerPassword, legacy, error));
         pane.getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
-        pane.lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+        Button recover = (Button) pane.lookupButton(ButtonType.OK);
+        recover.setText("Recover encrypted copy");
+        recover.getStyleClass().add("primary");
+        recover.addEventFilter(ActionEvent.ACTION, event -> {
             event.consume();
+            if (workspacePassphrase.getText().length() < FileGymStore.MIN_PASSPHRASE_LENGTH) {
+                error.setText("Use at least " + FileGymStore.MIN_PASSPHRASE_LENGTH + " characters for the new workspace passphrase.");
+                workspacePassphrase.requestFocus();
+                return;
+            }
             if (!workspacePassphrase.getText().equals(confirmation.getText())) {
                 error.setText("The passphrases do not match.");
+                confirmation.requestFocus();
                 return;
             }
             char[] backup = backupKey.getText().toCharArray();
@@ -1377,6 +1387,7 @@ final class Forms {
                     Arrays.fill(password, '\0');
                 }
             }, recovered -> {
+                pane.setDisable(false);
                 dialog.close();
                 showGeneratedRecoveryKeyDialog(app, "Save the recovered workspace Recovery Key",
                         "The encrypted copy is in " + recovered.directory() + ". Start GymStack with that folder as its data directory.",
@@ -1385,6 +1396,14 @@ final class Forms {
                 pane.setDisable(false);
                 error.setText(failure);
             });
+        });
+        dialog.setOnShown(event -> AuthView.focus(backupKey));
+        dialog.setOnCloseRequest(event -> { if (pane.isDisabled()) event.consume(); });
+        dialog.setOnHidden(event -> {
+            backupKey.clear();
+            workspacePassphrase.clear();
+            confirmation.clear();
+            ownerPassword.clear();
         });
         dialog.show();
     }

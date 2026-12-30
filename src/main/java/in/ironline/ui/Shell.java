@@ -358,6 +358,7 @@ final class Shell {
     }
 
     void ownerUnlocked() {
+        updateWorkspaceControl();
         if (operationsPanel != null) operationsPanel.ownerUnlocked();
     }
 
@@ -562,7 +563,13 @@ final class Shell {
         workspaceBadge.setText(isDemo ? "DEMO" : "LIVE");
         workspaceBadge.getStyleClass().removeAll("badge-demo", "badge-live");
         workspaceBadge.getStyleClass().add(isDemo ? "badge-demo" : "badge-live");
-        workspaceMenu.setTooltip(new Tooltip(isDemo ? "Demonstration records" : "Live gym records"));
+        var account = app.activeSession();
+        String workspaceName = isDemo ? "Demo workspace · Sample records" : "Live workspace";
+        String workspaceIdentity = !isDemo && account != null
+                ? workspaceName + " · " + account.staff().name() + " · " + account.staff().role()
+                : workspaceName;
+        workspaceMenu.setTooltip(new Tooltip(workspaceIdentity));
+        workspaceMenu.setAccessibleText(workspaceIdentity);
         workspaceMenu.getStyleClass().removeAll("demo-menu", "live-menu");
         workspaceMenu.getStyleClass().add(isDemo ? "demo-menu" : "live-menu");
         MenuItem switchMode = new MenuItem(isDemo ? "Switch to live workspace" : "Switch to demo workspace");
@@ -603,7 +610,13 @@ final class Shell {
         } else {
             MenuItem lockWorkspace = new MenuItem("Lock Live workspace");
             lockWorkspace.setOnAction(event -> app.lockLive());
-            workspaceMenu.getItems().add(lockWorkspace);
+            MenuItem switchAccount = new MenuItem("Switch staff account…");
+            switchAccount.setOnAction(event -> app.switchLiveAccount());
+            if (account != null) {
+                var identity = Ui.wrapped(account.staff().name() + " · " + account.staff().role(), "auth-menu-identity");
+                workspaceMenu.getItems().addAll(new SeparatorMenuItem(), new CustomMenuItem(identity, false),
+                        switchAccount, lockWorkspace);
+            } else workspaceMenu.getItems().add(lockWorkspace);
         }
     }
 

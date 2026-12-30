@@ -1175,3 +1175,53 @@
 }
 
 .collection-bar.adjustment-bar { -fx-fill: -warning; }
+
+/* Native Live workspace entry and credential dialogs. */
+.auth-shell, .auth-scroll, .auth-scroll > .viewport { -fx-background-color: -base; }
+.auth-scroll { -fx-padding: 0; -fx-background-insets: 0; }
+.auth-shell .auth-header {
+    -fx-background-color: -surface-solid;
+    -fx-border-color: transparent transparent -line-bright transparent;
+}
+.auth-context { -fx-text-fill: -muted; -fx-padding: 0 0 0 4; }
+.auth-content { -fx-alignment: center; -fx-padding: 20 28; }
+.auth-card {
+    -fx-max-width: 460;
+    -fx-padding: 21 24;
+    -fx-background-color: -surface-solid;
+    -fx-border-color: -line-bright;
+    -fx-border-width: 1;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+}
+.auth-title { -fx-font-size: 26; -fx-font-weight: bold; -fx-text-fill: -ink; }
+.auth-description { -fx-text-fill: -muted; -fx-line-spacing: 1.5; }
+.auth-field-label { -fx-text-fill: -ink-soft; -fx-font-weight: bold; }
+.auth-alternate { -fx-padding: 13 0 0; -fx-border-color: -line-bright transparent transparent transparent; }
+.auth-dialog .auth-dialog-content,
+.auth-dialog > .content.auth-dialog-content { -fx-padding: 19 24 16; }
+.auth-dialog.gymstack-dialog, .auth-dialog.gymstack-dialog > .button-bar { -fx-background-color: -surface-solid; }
+.auth-dialog.gymstack-dialog .text-field { -fx-background-color: -input-surface; }
+.auth-dialog .auth-code {
+    -fx-font-family: "Monospaced";
+    -fx-text-fill: -accent;
+    -fx-font-size: 14;
+    -fx-padding: 10;
+}
+.auth-account {
+    -fx-padding: 2 0 12;
+    -fx-border-color: transparent transparent -line-bright transparent;
+}
+.auth-account-menu {
+    -fx-min-height: 36;
+    -fx-background-color: -control;
+    -fx-border-color: -line-bright;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 0 5;
+}
+.auth-account-menu:focused, .auth-account-menu:showing { -fx-border-color: -accent; }
+.auth-role-tabs { -fx-padding: 3 0 2; }
+.auth-role, .auth-menu-identity { -fx-text-fill: -accent; }
+.auth-menu-identity { -fx-padding: 5 7; -fx-max-width: 226; }
+.auth-card .button:focused, .auth-dialog .button:focused { -fx-border-color: -accent-bright; }
