@@ -164,12 +164,14 @@ class DesktopSmokeTest {
             return null;
         });
         await(() -> stage.getScene().getWidth() >= 1200);
+        assertLiveManagementDenied(fixture);
         captureAuth("06-front-desk");
         switchStaffAccount("Front desk");
         signIntoOperations("test.trainer", "test trainer password");
         await(() -> operationsButton("Trainer schedules") != null && !stage.getScene().getRoot().isDisabled());
         assertNull(fx(() -> operationsButton("Attendance")));
         assertNull(fx(() -> operationsButton("Renewals")));
+        assertLiveManagementDenied(fixture);
         captureAuth("07-trainer");
         switchStaffAccount("Trainer");
         signIntoOperations(OWNER_LOGIN, OWNER_PASSWORD);
@@ -183,6 +185,17 @@ class DesktopSmokeTest {
         open(fixture);
         assertNotNull(fx(() -> stage.getScene().lookup("#nav-reports")));
         assertNull(fxError.get());
+    }
+
+    private void assertLiveManagementDenied(Path fixture) throws Exception {
+        fx(() -> {
+            assertThrows(GymException.class, app::requireOwnerOperation);
+            assertThrows(IllegalStateException.class, app::store);
+            assertThrows(IllegalStateException.class, app.service()::data);
+            assertThrows(GymException.class, () -> app.saveSettings(WorkspaceSettings.defaults(false)));
+            assertThrows(GymException.class, () -> app.restoreWorkspaceBackup(fixture.resolve("unused.db")));
+            return null;
+        });
     }
 
     @Test

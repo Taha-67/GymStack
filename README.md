@@ -15,9 +15,9 @@
   <a href="INSTALL.md"><img src="docs/readme/links/install.svg" width="146" alt="Installation guide"></a>
 </p>
 
-> GymStack **v2.0.0** is live on [GitHub Releases](https://github.com/Taha-67/GymStack/releases/tag/v2.0.0). See the [v2.0.0 release notes](docs/releases/v2.0.0.md) and [upgrade guide](INSTALL.md#upgrade-an-existing-workspace) if upgrading from [v1.7.0](https://github.com/Taha-67/GymStack/releases/tag/v1.7.0).
+> GymStack **v2.0.0** is live on **[GitHub Releases](https://github.com/Taha-67/GymStack/releases/tag/v2.0.0)**. See the **[v2.0.0 release notes](docs/releases/v2.0.0.md)** and **[upgrade guide](INSTALL.md#upgrade-an-existing-workspace)** if upgrading from **[v1.7.0](https://github.com/Taha-67/GymStack/releases/tag/v1.7.0)**.
 
-GymStack is an offline desktop application for single-branch gyms running natively on **Windows x64, macOS (Apple Silicon &amp; Intel) and Linux (x64 &amp; ARM64)**. The JavaFX application stores records locally on the front-desk computer. The [browser Demo](https://taha-67.github.io/GymStack/demo/) uses fictional, browser-local records. This checkout adds **Quick explore** and sample staff sign-in to the Demo source.
+GymStack is an offline desktop application for single-branch gyms running natively on **Windows x64, macOS (Apple Silicon &amp; Intel) and Linux (x64 &amp; ARM64)**. The JavaFX application stores records locally on the front-desk computer. The **[browser Demo](https://taha-67.github.io/GymStack/demo/)** uses fictional, browser-local records. This checkout adds **Quick explore** and sample staff sign-in to the Demo source.
 
 [Gym operations](#gym-operations) · [Native gallery](#native-gallery) · [System design](#system-design) · [Live access](#live-access-and-recovery) · [Install &amp; setup](#install-and-setup) · [Project documentation](#project-documentation)
 
@@ -43,7 +43,7 @@ Manage member and trainer records, resolve upcoming renewals, and record full or
 </picture>
 </a>
 
-The diagrams illustrate application behavior with fictional examples. [Browse the static artwork](docs/readme/still) for still versions of the animated panels.
+The diagrams illustrate application behavior with fictional examples. **[Browse the static artwork](docs/readme/still)** for still versions of the animated panels.
 
 <a href="docs/readme/panels/overview.svg">
 <picture>
@@ -66,7 +66,7 @@ The diagrams illustrate application behavior with fictional examples. [Browse th
 </a>
 
 - In **Dashboard**, choose three, six, or twelve months, or all history. Select a monthly bar for the total and payment count, then open the underlying records in **Payments**.
-- Use **Recent activity** to reopen a recorded event. [Monthly collections screenshot](site/assets/revenue-month.webp)
+- Use **Recent activity** to reopen a recorded event. **[Monthly collections screenshot](site/assets/revenue-month.webp)**
 
 ### Members, plans and renewals
 
@@ -109,7 +109,7 @@ The diagrams illustrate application behavior with fictional examples. [Browse th
 </a>
 
 - Record cash, UPI, card, or bank-transfer fees against a subscription. A partial payment leaves a balance due. Each recorded payment retains its currency and a sequential receipt number.
-- Open the payment to print or save a branded PDF receipt, or export a plain-text copy. [Receipt screenshot](site/assets/receipt-details.webp)
+- Open the payment to print or save a branded PDF receipt, or export a plain-text copy. **[Receipt screenshot](site/assets/receipt-details.webp)**
 
 <a href="docs/readme/panels/reports.svg">
 <picture>
@@ -265,7 +265,7 @@ The diagrams illustrate application behavior with fictional examples. [Browse th
 - Unlock Live storage first. A new Live workspace requires first-time **Owner** setup. Verified older workspaces without staff accounts retain their records during enrollment. The **Owner** manages accounts, reports, backups, and encryption settings. **Front desk** opens attendance, renewals, and trainer schedules. **Trainer** sees the linked schedule.
 - Live sessions lock after **30 minutes of inactivity** and expire after **12 hours**. The workspace can also be locked manually.
 - The **Owner password recovery code** is displayed once and rotates after a successful password reset. An existing Owner can generate a code from the account menu after confirming their password. The **database Recovery Key** unlocks encrypted storage. Save both separately. Live SQLite storage uses ChaCha20-Poly1305 and a key protected by Windows DPAPI or a workspace passphrase.
-- Browser Demo roles are simulated in the browser with fictional accounts. Use **Quick explore** or choose one of the fictional sample accounts shown on the Demo entry screen. Use the native application for encrypted Live records. [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+- Browser Demo roles are simulated in the browser with fictional accounts. Use **Quick explore** or choose one of the fictional sample accounts shown on the Demo entry screen. Use the native application for encrypted Live records. **[Security and privacy](docs/SECURITY_AND_PRIVACY.md)**
 
 <h2 id="install-and-setup">
 <picture>
@@ -285,9 +285,9 @@ The diagrams illustrate application behavior with fictional examples. [Browse th
 </picture>
 </a>
 
-1. Download the package for your OS and architecture. [Product download selector](https://taha-67.github.io/GymStack/#download)
-2. Verify the download against its matching `.sha256` file. [Verification commands](INSTALL.md)
-3. On Windows, extract the whole portable folder and open `GymStack.exe`. On macOS, drag `GymStack.app` to Applications. On Linux, install the `.deb` or extract the `.tar.gz`. [Platform-specific steps](INSTALL.md)
+1. Download the package for your OS and architecture. **[Product download selector](https://taha-67.github.io/GymStack/#download)**
+2. Verify the download against its matching `.sha256` file. **[Verification commands](INSTALL.md)**
+3. On Windows, extract the whole portable folder and open `GymStack.exe`. On macOS, drag `GymStack.app` to Applications. On Linux, install the `.deb` or extract the `.tar.gz`. **[Platform-specific steps](INSTALL.md)**
 
 <details>
 <summary>v2.0.0 downloads, checksums and platform notes</summary>
@@ -326,7 +326,7 @@ Native Windows ARM64 packages are unavailable. See the [installation guide](INST
 
 </details>
 
-Use **Workspace** to switch between Demo and Live or open **Backups &amp; restore…**. Before upgrading an existing workspace, follow the [upgrade guide](INSTALL.md#upgrade-an-existing-workspace).
+Use **Workspace** to switch between Demo and Live or open **Backups &amp; restore…**. Before upgrading an existing workspace, follow the **[upgrade guide](INSTALL.md#upgrade-an-existing-workspace)**.
 
 <h2 id="project-documentation">
 <picture>

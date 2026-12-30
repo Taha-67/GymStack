@@ -260,7 +260,7 @@ test('keyboard search, settings, calendar, persistence, and reset work together'
   await expect(dialog.getByLabel('Branch', { exact: true })).toHaveValue('Synthetic branch');
   await page.keyboard.press('Escape');
 
-  await page.locator('.toolbar-menu summary').filter({ hasText: 'Workspace' }).click();
+  await page.locator('.toolbar-menu summary').filter({ hasText: 'Quick explore' }).click();
   await button(page, 'Reset Demo').click();
   await button(dialog, 'Reset fictional records').click();
   await page.reload();
