@@ -1,16 +1,16 @@
 import {
   asset, pairs, panel, edge, sage, sageBright, sageMid, amber, ink, muted, text, heavy, label, rect,
-  line, dot, box, flow, focus, reveal, pathSignal, prepareHeadings
+  line, dot, box, flow, focus, reveal, pathSignal, prepareHeadings, readableEntrance
 } from './shared.mjs';
 
 function architecture(mobile) {
   if (mobile) {
     const launch = box(23, 58, 434, 69, 'Native launcher', 'Win, macOS, Linux · Java 21', sage, 0);
-    const app = box(23, 158, 434, 68, 'JavaFX presentation', 'Views, inputs and navigation', sage, 1.1);
-    const domain = box(23, 257, 434, 68, 'Domain models & services', 'Membership, capacity and fee validation', sage, 2.2);
-    const store = box(23, 356, 434, 68, 'SQLite v4 store', 'Schema v4 · Currency · Backups', sageBright, 3.3);
+    const app = box(23, 158, 434, 68, 'JavaFX workspace', 'Views, input and staff sign-in', sage, 1.1);
+    const domain = box(23, 257, 434, 68, 'Domain services', 'Role checks and operational rules', sage, 2.2);
+    const store = box(23, 356, 434, 68, 'Local SQLite store', 'Schema v9 · Verified backups', sageBright, 3.3);
     const branches = box(23, 480, 208, 67, 'Demo', 'Fictional records', amber, 4.1) +
-      box(249, 480, 208, 67, 'Live', 'Operational records', sageBright, 4.1);
+      box(249, 480, 208, 67, 'Live', 'Encrypted database', sageBright, 4.1);
     return label(23, 34, 'DESKTOP RUNTIME · LOCAL DATA', 16) +
       flow('M240 127V158', .1, sage, 4.5) +
       flow('M240 226V257', .4, sage, 4.5) +
@@ -25,15 +25,15 @@ function architecture(mobile) {
     heavy(35, 101, 'From interaction to disk.', 48) +
     box(35, 145, 335, 68, 'Native launcher', 'Win · macOS · Linux · Java 21', sage, 0) +
     flow('M370 179H457', .15, sage, 4.4) +
-    reveal(box(459, 145, 340, 68, 'JavaFX presentation', 'Dashboard, records, forms and dialogs', sage, 1.1), .18) +
+    reveal(box(459, 145, 340, 68, 'JavaFX workspace', 'Views, input and staff sign-in', sage, 1.1), .18) +
     flow('M629 213V255', .45, sage, 4.4) +
-    reveal(box(459, 257, 340, 68, 'Domain models & services', 'Rules, capacity and fee validation', sage, 2.2), .3) +
+    reveal(box(459, 257, 340, 68, 'Domain services', 'Role checks · Operational rules', sage, 2.2), .3) +
     flow('M799 291H842', .75, sageBright, 4.4) +
-    reveal(box(844, 257, 320, 68, 'Local SQLite store', 'Schema v4 · Rolling backups', sageBright, 3.2), .42) +
+    reveal(box(844, 257, 320, 68, 'Local SQLite store', 'Schema v9 · Verified backups', sageBright, 3.2), .42) +
     flow('M1004 325V354H921V382', 1.0, amber, 4.8, amber) +
     flow('M1004 325V354H1090V382', 1.3, sageBright, 5.0) +
     reveal(box(844, 383, 150, 63, 'Demo', 'Fictional data', amber, 4.0) +
-      box(1010, 383, 154, 63, 'Live', 'Gym records', sageBright, 4.0), .54) +
+      box(1010, 383, 154, 63, 'Live', 'Encrypted DB', sageBright, 4.0), .54) +
     text(35, 273, 'The native launcher starts the same', 21, muted) +
     text(35, 305, 'JavaFX app completely offline.', 21, muted) +
     text(35, 394, 'Separate records and preferences', 21, muted) +
@@ -75,7 +75,7 @@ const capabilities = [
   ['Manage', 'Members · Trainers', 'Plans · Subscriptions'],
   ['Report', 'Revenue · Renewals', 'Plan & payment ledgers'],
   ['Receipts & CSV', 'Branded PDF · Print', 'Safe CSV import/export'],
-  ['Global & Local', 'Locale · Currency', 'Demo / Live SQLite v4']
+  ['Global & Local', 'Locale · Currency', 'Separate Demo and Live']
 ];
 function capabilityMatrix(mobile) {
   const x = mobile ? 23 : 38;
@@ -90,6 +90,31 @@ function capabilityMatrix(mobile) {
         text(ax + 13, ay + 79, second, mobile ? 17 : 20, muted), .08 + i * .14);
     }).join('') +
     flow(mobile ? 'M23 308H457' : 'M38 230H1162', .4, sageBright, 5.8);
+}
+
+function security(mobile) {
+  const cards = [
+    ['Unlock Live storage', 'Encrypted local SQLite'],
+    ['First-time Live setup', 'Create the first Owner'],
+    ['Staff sign-in', 'Role determines workspace tools']
+  ];
+  const step = (index, x, y, width) =>
+    reveal(box(x, y, width, 68, ...cards[index], sageBright, index * 1.2), index * .18);
+  const recovery = (x, y) => label(x, y, 'OWNER PASSWORD RECOVERY', 14.5) +
+    text(x, y + 27, 'Offline code · Replaced after use', mobile ? 19 : 21, ink);
+  const storage = (x, y) => label(x, y, 'DATABASE RECOVERY KEY', 14.5) +
+    text(x, y + 27, 'Separate key for encrypted storage', mobile ? 19 : 21, ink);
+
+  if (mobile) {
+    return label(23, 34, 'DESKTOP LIVE WORKSPACE', 15) +
+      heavy(23, 79, 'Access to Live records.', 32) +
+      step(0, 23, 105, 434) + step(1, 23, 199, 434) + step(2, 23, 293, 434) +
+      line('M23 389H457', edge) + recovery(23, 420) + storage(23, 489);
+  }
+  return label(38, 43, 'DESKTOP LIVE WORKSPACE', 16) +
+    heavy(38, 101, 'Access to Live records.', 48) +
+    step(0, 38, 135, 350) + step(1, 425, 135, 350) + step(2, 812, 135, 350) +
+    line('M38 235H1162', edge) + recovery(38, 269) + storage(624, 269);
 }
 
 const setup = [
@@ -138,15 +163,17 @@ function documentation(mobile) {
 }
 
 const systems = [
-  ['architecture', 'System architecture', 'The native launcher starts JavaFX. Domain models and services validate operations and persist separate Demo and Live SQLite databases with rolling verified backups.', [1200, 476], [480, 607], architecture],
+  ['architecture', 'System architecture', 'The launcher starts the JavaFX workspace. Domain rules and role checks precede SQLite storage with separate Demo and encrypted Live databases.', [1200, 476], [480, 607], architecture],
   ['technology', 'Technology showcase', 'Java 21, JavaFX, SQLite JDBC and JNA; Maven Wrapper, jpackage CI and GitHub Actions; JavaScript, Playwright and GitHub Pages.', [1200, 385], [480, 479], technology],
   ['capabilities', 'Capabilities', 'Manage members and plans, review operations, record fees and keep local workspace data.', [1200, 255], [480, 332], capabilityMatrix],
+  ['security', 'Live access and recovery', 'Unlock Live storage before setting up the first Owner or signing in. The offline Owner password recovery code and database Recovery Key serve separate purposes.', [1200, 334], [480, 551], security],
   ['installation', 'Cross-platform installation', 'Download the build for Windows, macOS or Linux, verify SHA-256, install or extract it and launch GymStack.', [1200, 330], [480, 486], installation],
   ['documentation', 'Documentation', 'Installation, design, verification and asset attribution guides.', [1200, 277], [480, 408], documentation]
 ];
 prepareHeadings(['From interaction to disk.', 'Three parts, one product.', 'What GymStack covers.',
-  'Package to front desk.', 'Read the project.']);
+  'Package to front desk.', 'Read the project.', 'Access to Live records.']);
 for (const [id, title, description, desktop, small, render] of systems) {
+  const css = ['architecture', 'capabilities', 'security'].includes(id) ? readableEntrance : '';
   pairs(id, (mobile, name) =>
-    asset(name, ...(mobile ? small : desktop), title, description, render(mobile), { folder: 'system' }));
+    asset(name, ...(mobile ? small : desktop), title, description, render(mobile), { folder: 'system', css }));
 }

@@ -92,6 +92,12 @@ export const pairs = (collection, build) => {
 
 const baseStyling = "\n  svg { font-family: Inter, \"Segoe UI\", Arial, sans-serif; font-weight: 400; }\n  .heavy { font-weight: 650; letter-spacing: -.025em; }\n  .label { font-family: \"Cascadia Mono\", ui-monospace, Consolas, monospace; letter-spacing: .075em; font-weight: 500; }\n  .reveal { animation: settle .68s cubic-bezier(.16,1,.3,1) var(--delay,0s) both; }\n  .line-draw { stroke-dasharray: 100; animation: line-draw 1.2s cubic-bezier(.65,0,.35,1) var(--delay,0s) both; }\n  .bar { transform-box: fill-box; transform-origin: bottom; animation: bar .88s cubic-bezier(.18,.75,.3,1) var(--delay,0s) both; }\n  @keyframes settle { from { opacity: .35; transform: translateY(6px); } to { opacity: 1; transform: none; } }\n  @keyframes line-draw { from { stroke-dashoffset: 100; opacity: .2; } to { stroke-dashoffset: 0; opacity: .9; } }\n  @keyframes bar { from { transform: scaleY(.12); } to { transform: scaleY(1); } }";
 
+// Keep dense diagram labels legible during their one-time entrance.
+export const readableEntrance = `
+  .reveal { animation-name: settle-readable; }
+  @keyframes settle-readable { from { opacity: .85; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+`;
+
 // Explicit phase offsets so consecutive cards never move in lockstep.
 const cardPhases = new Map([
   ['hero', -0.4], ['footer', -1.8],

@@ -6,7 +6,7 @@ The SVG diagrams illustrate application behavior. They use fictional records and
 - `chapters/` and `links/` hold the section dividers and navigation graphics.
 - `panels/` holds the desktop and mobile operational diagrams.
 - `still/` mirrors the animated layouts with static fallbacks selected by the README picture sources.
-- `system/` holds the architecture, stack, capabilities, installation and documentation diagrams.
+- `system/` holds the architecture, stack, capabilities, Live access and recovery, installation and documentation diagrams.
 
 The SVGs render as images without JavaScript, remote fonts, or external stylesheets. The workflow sequences settle into readable diagrams. Inset rails, luminous corners, and layered edge highlights maintain continuity across the artwork. Chapter lines and selected workflow paths carry moving points at staggered speeds. With reduced motion enabled, the picture sources select static SVGs. The animated assets also include their own reduced-motion media rules. The mobile layouts use a stacked composition. The hero and major headings use outlines generated from the project’s bundled Inter font.
 

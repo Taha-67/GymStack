@@ -8,7 +8,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://taha-67.github.io/GymStack/#download"><img src="docs/readme/links/download.svg" width="146" alt="Download GymStack v2.0.0"></a>
+  <a href="https://taha-67.github.io/GymStack/#download"><img src="docs/readme/links/download.svg" width="146" alt="Download GymStack"></a>
   <a href="https://taha-67.github.io/GymStack/"><img src="docs/readme/links/website.svg" width="146" alt="Product website"></a>
   <a href="https://taha-67.github.io/GymStack/demo/"><img src="docs/readme/links/demo.svg" width="146" alt="Interactive browser demo"></a>
   <a href="https://github.com/Taha-67/GymStack/releases/latest"><img src="docs/readme/links/release.svg" width="146" alt="Latest release"></a>
@@ -17,9 +17,9 @@
 
 > GymStack **v2.0.0** is live on [GitHub Releases](https://github.com/Taha-67/GymStack/releases/tag/v2.0.0). See the [v2.0.0 release notes](docs/releases/v2.0.0.md) and [upgrade guide](INSTALL.md#upgrade-an-existing-workspace) if upgrading from [v1.7.0](https://github.com/Taha-67/GymStack/releases/tag/v1.7.0).
 
-GymStack is an offline desktop application for single-branch gyms running natively on **Windows x64, macOS (Apple Silicon &amp; Intel) and Linux (x64 &amp; ARM64)**. The JavaFX application stores records locally on the front-desk computer. The interactive browser demo runs representative workflows with fictional, browser-local data.
+GymStack is an offline desktop application for single-branch gyms running natively on **Windows x64, macOS (Apple Silicon &amp; Intel) and Linux (x64 &amp; ARM64)**. The JavaFX application stores records locally on the front-desk computer. The [browser Demo](https://taha-67.github.io/GymStack/demo/) uses fictional, browser-local records. This checkout adds **Quick explore** and sample staff sign-in to the Demo source.
 
-[Gym operations](#gym-operations) · [Native gallery](#native-gallery) · [System design](#system-design) · [Install &amp; setup](#install-and-setup) · [Project documentation](#project-documentation)
+[Gym operations](#gym-operations) · [Native gallery](#native-gallery) · [System design](#system-design) · [Live access](#live-access-and-recovery) · [Install &amp; setup](#install-and-setup) · [Project documentation](#project-documentation)
 
 <h2 id="gym-operations">
 <picture>
@@ -30,7 +30,20 @@ GymStack is an offline desktop application for single-branch gyms running native
 </picture>
 </h2>
 
-The diagrams illustrate application behavior with fictional examples. Open any diagram to view it at full size.
+### Workflow coverage
+
+Manage member and trainer records, resolve upcoming renewals, and record full or partial fees. Attendance, trainer schedules, business reports, and workspace tools are available to the appropriate staff roles.
+
+<a href="docs/readme/system/capabilities.svg">
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/system/capabilities-mobile.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/still/system/capabilities.svg">
+  <source media="(max-width: 700px)" srcset="docs/readme/system/capabilities-mobile.svg">
+  <img src="docs/readme/system/capabilities.svg" width="100%" loading="lazy" alt="GymStack capabilities. Manage members, trainers, plans and subscriptions; review schedules, collections and renewals; record fees and keep Demo and Live data locally.">
+</picture>
+</a>
+
+The diagrams illustrate application behavior with fictional examples. [Browse the static artwork](docs/readme/still) for still versions of the animated panels.
 
 <a href="docs/readme/panels/overview.svg">
 <picture>
@@ -41,6 +54,8 @@ The diagrams illustrate application behavior with fictional examples. Open any d
 </picture>
 </a>
 
+### Collections and payment history
+
 <a href="docs/readme/panels/revenue.svg">
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/panels/revenue-mobile.svg">
@@ -50,7 +65,10 @@ The diagrams illustrate application behavior with fictional examples. Open any d
 </picture>
 </a>
 
-Choose a three-, six-, or twelve-month period or all history. Open a bar to inspect its exact amount and payment records. Recent activity can open the record behind an event.
+- In **Dashboard**, choose three, six, or twelve months, or all history. Select a monthly bar for the total and payment count, then open the underlying records in **Payments**.
+- Use **Recent activity** to reopen a recorded event. [Monthly collections screenshot](site/assets/revenue-month.webp)
+
+### Members, plans and renewals
 
 <a href="docs/readme/panels/people.svg">
 <picture>
@@ -79,6 +97,8 @@ Choose a three-, six-, or twelve-month period or all history. Open a bar to insp
 </picture>
 </a>
 
+### Fees, receipts and reports
+
 <a href="docs/readme/panels/payments.svg">
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/panels/payments-mobile.svg">
@@ -88,7 +108,8 @@ Choose a three-, six-, or twelve-month period or all history. Open a bar to insp
 </picture>
 </a>
 
-A fee can be recorded as cash, UPI, card or bank transfer with sequential receipt numbering and preserved historical transaction currency. Generate branded printable PDF receipts or export plain-text copies.
+- Record cash, UPI, card, or bank-transfer fees against a subscription. A partial payment leaves a balance due. Each recorded payment retains its currency and a sequential receipt number.
+- Open the payment to print or save a branded PDF receipt, or export a plain-text copy. [Receipt screenshot](site/assets/receipt-details.webp)
 
 <a href="docs/readme/panels/reports.svg">
 <picture>
@@ -98,6 +119,8 @@ A fee can be recorded as cash, UPI, card or bank transfer with sequential receip
   <img src="docs/readme/panels/reports.svg" width="100%" loading="lazy" alt="Business reporting. Review date-filtered revenue, plan performance, renewals and tax-ready payment ledgers with PDF, CSV and print exports.">
 </picture>
 </a>
+
+### Schedule and workspace tools
 
 <a href="docs/readme/panels/calendar.svg">
 <picture>
@@ -202,7 +225,22 @@ A fee can be recorded as cash, UPI, card or bank transfer with sequential receip
 </picture>
 </a>
 
-JavaFX views call local domain services for trainer capacity, membership and fee validation. The local store persists records and workspace preferences inside transactional **SQLite Schema v4** databases (`demo.db` and `gym.db`), preserves per-transaction historical currencies, immutable receipt issuance snapshots, monotonic receipt sequences, and custom receipt logos, maintains SHA-256 verified rolling and manual backups in OS-native directories (`%LOCALAPPDATA%\GymStack\data` on Windows, `~/Library/Application Support/GymStack/data` on macOS, and `$XDG_DATA_HOME/GymStack/data` or `~/.local/share/GymStack/data` on Linux), and archives migrated legacy `.ser` files safely into `legacy/`.
+### What the local store preserves
+
+| Layer | Implementation |
+| --- | --- |
+| Desktop | The native launcher starts the bundled Java 21 runtime and JavaFX. Domain services enforce workspace permissions and validate trainer capacity, memberships, and fees. |
+| SQLite | Schema v9 stores **Demo** in `demo.db` and **Live** in encrypted `gym.db`. Writes use transactions. Receipts retain their issuance snapshot, transaction currency, and sequence. |
+| Backup and migration | The store creates rolling and manual backups with SHA-256 checksum verification. Migrated legacy `.ser` files are archived under `legacy/`. |
+
+<details>
+<summary>Default data directories</summary>
+
+- **Windows** — `%LOCALAPPDATA%\GymStack\data`
+- **macOS** — `~/Library/Application Support/GymStack/data`
+- **Linux** — `$XDG_DATA_HOME/GymStack/data` or `~/.local/share/GymStack/data`
+
+</details>
 
 <a href="docs/readme/system/technology.svg">
 <picture>
@@ -213,6 +251,22 @@ JavaFX views call local domain services for trainer capacity, membership and fee
 </picture>
 </a>
 
+### Live access and recovery
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/system/security-mobile.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/still/system/security.svg">
+  <source media="(max-width: 700px)" srcset="docs/readme/system/security-mobile.svg">
+  <img src="docs/readme/system/security.svg" width="100%" loading="lazy" alt="Live access and recovery. Unlock encrypted storage before setting up the first Owner or signing in with a staff role. Owner password recovery uses a separate offline code from the database Recovery Key.">
+</picture>
+
+> The authentication flows below describe this checkout. The v2.0.0 download links point to the published packages.
+
+- Unlock Live storage first. A new Live workspace requires first-time **Owner** setup. Verified older workspaces without staff accounts retain their records during enrollment. The **Owner** manages accounts, reports, backups, and encryption settings. **Front desk** opens attendance, renewals, and trainer schedules. **Trainer** sees the linked schedule.
+- Live sessions lock after **30 minutes of inactivity** and expire after **12 hours**. The workspace can also be locked manually.
+- The **Owner password recovery code** is displayed once and rotates after a successful password reset. An existing Owner can generate a code from the account menu after confirming their password. The **database Recovery Key** unlocks encrypted storage. Save both separately. Live SQLite storage uses ChaCha20-Poly1305 and a key protected by Windows DPAPI or a workspace passphrase.
+- Browser Demo roles are simulated in the browser with fictional accounts. Use the native application for encrypted Live records. [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+
 <h2 id="install-and-setup">
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/chapters/chapter-04-mobile.svg">
@@ -221,15 +275,6 @@ JavaFX views call local domain services for trainer capacity, membership and fee
   <img src="docs/readme/chapters/chapter-04.svg" width="100%" loading="lazy" alt="04 / Install &amp; setup">
 </picture>
 </h2>
-
-<a href="docs/readme/system/capabilities.svg">
-<picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 700px)" srcset="docs/readme/still/system/capabilities-mobile.svg">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/still/system/capabilities.svg">
-  <source media="(max-width: 700px)" srcset="docs/readme/system/capabilities-mobile.svg">
-  <img src="docs/readme/system/capabilities.svg" width="100%" loading="lazy" alt="GymStack capabilities. Manage members, trainers, plans and subscriptions; review schedules, collections and renewals; record fees and keep Demo and Live data locally.">
-</picture>
-</a>
 
 <a href="docs/readme/system/installation.svg">
 <picture>
@@ -240,17 +285,48 @@ JavaFX views call local domain services for trainer capacity, membership and fee
 </picture>
 </a>
 
-1. Choose your platform package from the [latest release](https://github.com/Taha-67/GymStack/releases/latest) or the [product download selector](https://taha-67.github.io/GymStack/#download) and verify its matching `.sha256` file.
+1. Download the package for your OS and architecture. [Product download selector](https://taha-67.github.io/GymStack/#download)
+2. Verify the download against its matching `.sha256` file. [Verification commands](INSTALL.md)
+3. On Windows, extract the whole portable folder and open `GymStack.exe`. On macOS, drag `GymStack.app` to Applications. On Linux, install the `.deb` or extract the `.tar.gz`. [Platform-specific steps](INSTALL.md)
 
-| Platform &amp; Arch | Distribution | Verified Environment | Minimum / Untested Bounds &amp; Signing |
-| --- | --- | --- | --- |
-| **Windows x64** | [GymStack-Local-Setup.zip](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-Local-Setup.zip) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-Local-Setup.zip.sha256) | **Physical Windows 11 x64 + CI** (`windows-latest`) | Windows 10 untested min; unsigned EXE (SmartScreen prompt) |
-| **macOS Silicon (arm64)** | [GymStack-2.0.0-macos-arm64.dmg](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-arm64.dmg) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-arm64.dmg.sha256) | **CI VM only** (`macos-latest`, **no physical Mac**) | macOS 11+ untested min; ad-hoc signed, use **System Settings → Privacy &amp; Security → Open Anyway** |
-| **macOS Intel (x64)** | [GymStack-2.0.0-macos-x64.dmg](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-x64.dmg) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-x64.dmg.sha256) | **CI VM only** (`macos-15-intel`, **no physical Mac**) | macOS 11+ untested min; ad-hoc signed, use **System Settings → Privacy &amp; Security → Open Anyway** |
-| **Linux x64** | [tar.gz](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.tar.gz) · [deb](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.deb) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.tar.gz.sha256) | **CI Xvfb only** (`ubuntu-22.04`, **no physical Linux**) | Built on Ubuntu 22.04 LTS; Ubuntu 24.04 / Debian 12 / other distros untested |
-| **Linux ARM64** | [tar.gz](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.tar.gz) · [deb](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.deb) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.tar.gz.sha256) | **CI Xvfb only** (`ubuntu-24.04-arm`, **no physical Linux**) | Requires glibc 2.38+ (`OpenJFX 21` aarch64); other ARM64 distros untested |
+<details>
+<summary>v2.0.0 downloads, checksums and platform notes</summary>
 
-2. Open **Workspace** inside GymStack at any time to switch between fictional **Demo** data and operational **Live** records, or open **Backups &amp; restore…** to take manual SHA-256 snapshots, export copies to another drive, and recover safely. Live workspaces support Owner/Front-desk/Trainer staff accounts with service-layer authorization, 30-minute idle session expiration, Windows NTFS owner-only DACLs / POSIX (`0700`/`0600`) file permissions, and ChaCha20-Poly1305 Live SQLite encryption wrapped with Windows DPAPI or workspace passphrases plus a 160-bit Recovery Key (see [Security &amp; privacy](docs/SECURITY_AND_PRIVACY.md)). Native Windows ARM64 builds are not published because OpenJFX 21 lacks Windows ARM64 upstream artifacts. See the [installation guide](INSTALL.md) for OS-specific steps, data directories and troubleshooting.
+#### Windows x64
+
+[GymStack-Local-Setup.zip](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-Local-Setup.zip) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-Local-Setup.zip.sha256)
+
+**Physical Windows 11 x64 + CI** (`windows-latest`). Windows 10 is the untested minimum. The EXE is unsigned and may trigger SmartScreen.
+
+#### macOS Silicon (arm64)
+
+[GymStack-2.0.0-macos-arm64.dmg](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-arm64.dmg) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-arm64.dmg.sha256)
+
+**CI VM only** (`macos-latest`, **no physical Mac**). macOS 11+ is the untested minimum. The app is ad-hoc signed. See the installation guide for Gatekeeper instructions.
+
+#### macOS Intel (x64)
+
+[GymStack-2.0.0-macos-x64.dmg](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-x64.dmg) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-macos-x64.dmg.sha256)
+
+**CI VM only** (`macos-15-intel`, **no physical Mac**). macOS 11+ is the untested minimum. The app is ad-hoc signed. See the installation guide for Gatekeeper instructions.
+
+#### Linux x64
+
+[tar.gz](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.tar.gz) · [deb](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.deb) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-x64.tar.gz.sha256)
+
+**CI Xvfb only** (`ubuntu-22.04`, **no physical Linux**). Built on Ubuntu 22.04 LTS; Ubuntu 24.04 / Debian 12 / other distros untested.
+
+#### Linux ARM64
+
+[tar.gz](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.tar.gz) · [deb](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.deb) · [SHA-256](https://github.com/Taha-67/GymStack/releases/download/v2.0.0/GymStack-2.0.0-linux-arm64.tar.gz.sha256)
+
+**CI Xvfb only** (`ubuntu-24.04-arm`, **no physical Linux**). Requires glibc 2.38+ (`OpenJFX 21` aarch64); other ARM64 distros untested.
+
+Native Windows ARM64 packages are unavailable. See the [installation guide](INSTALL.md) for compatibility, release signing, and troubleshooting.
+
+</details>
+
+Use **Workspace** to switch between Demo and Live or open **Backups &amp; restore…**. Before upgrading an existing workspace, follow the [upgrade guide](INSTALL.md#upgrade-an-existing-workspace).
 
 <h2 id="project-documentation">
 <picture>

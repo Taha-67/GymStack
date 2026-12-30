@@ -33,6 +33,9 @@
     .trace,.trace-halo,.trace-mid,.trace-head,.connector-travel,.path-light,.focus-pulse,.node-pulse,.anim-only { display: none; }
   }
 
+  .reveal { animation-name: settle-readable; }
+  @keyframes settle-readable { from { opacity: .85; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
 </style>
 <g clip-path="url(#frame)">
 <rect width="480" height="339" fill="url(#bg-grad)"/><rect width="480" height="339" fill="url(#bg-grid)" mask="url(#grid-mask)"/><ellipse cx="394" cy="81" rx="202" ry="244" fill="url(#readme-depth)"><animateTransform attributeName="transform" type="translate" values="0 0;-48 18;0 0" dur="16s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1"/></ellipse><ellipse cx="86" cy="298" rx="173" ry="186" fill="url(#readme-edge-depth)"><animateTransform attributeName="transform" type="translate" values="0 0;52 -16;0 0" dur="20s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1"/></ellipse>

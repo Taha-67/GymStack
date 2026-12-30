@@ -1,6 +1,6 @@
 import {
   asset, pairs, panel, edge, sage, sageBright, sageMid, amber, ink, muted,
-  text, heavy, rect, label, line, dot, group, box, focus, flow, reveal, pathSignal, prepareHeadings
+  text, heavy, rect, label, line, dot, group, box, focus, flow, reveal, pathSignal, prepareHeadings, readableEntrance
 } from './shared.mjs';
 
 const width = 540;
@@ -40,7 +40,7 @@ function revenue() {
   return tray('REVENUE OVERVIEW') + line('M18 150H277') + bars +
     text(139, 176, 'Oct', 16.5, sage) +
     flow('M163 54H290V80H304', .3, sage, 4.8) +
-    reveal(box(306, 53, 218, 98, 'Monthly collections', 'Exact total · Payment count', sage, 0.8) +
+    reveal(box(306, 53, 218, 98, 'Monthly collections', 'Total · Payment count', sage, 0.8) +
       text(322, 131, 'Open Payments →', 17.5, sageBright), .35);
 }
 
@@ -177,6 +177,7 @@ for (const [name, category, titleLines, details, diagram] of modules) {
         '<animate attributeName="cx" values="40;530" dur="5.6s" begin="0.3s" repeatCount="indefinite" calcMode="spline" keyTimes="0;1" keySplines=".45 0 .55 1"/>' +
         '<animate attributeName="opacity" values="0;.9;0" keyTimes="0;.15;1" dur="5.6s" begin="0.3s" repeatCount="indefinite"/></circle><!-- end motion-only -->');
     const illustration = mobile ? group(22, 167, diagram(), .81) : group(602, 39, diagram());
-    asset(filename, ...frame, category + ' — ' + titleLines.join(' '), details.join(' '), copy + illustration);
+    const css = name === 'revenue' || name === 'payments' ? readableEntrance : '';
+    asset(filename, ...frame, category + ' — ' + titleLines.join(' '), details.join(' '), copy + illustration, { css });
   });
 }
